@@ -1,46 +1,30 @@
 /**
- * 拖拽重排（M6）。
- *
- * 职责边界：本文件只负责【把指针的位置翻译成一个落点】，以及落点的视觉反馈。
- * 真正的结构变更走的还是 core/tree.ts 的 `moveSubtree` —— 跨 6/7 层的
- * 标题 ↔ 列表转换、正文跟随、分隔空行处理，全在那边（附录 A.7.4、A.8），
- * 这里一行都不重复。
- *
- * 落点判定与合法性判定是【纯函数】（hitTest / resolveDrop / isSamePosition），
- * 拆出来是为了能脱离 DOM 单测——「不能拖到自己的子树里」这类规则不该靠手工点来验。
- *
- * 监听器共 4 个，全挂在节点图层上（事件委托，与节点数量无关）。
+ * Drag-and-drop reorganization with Level-0 doc root safety contracts
+ * and smooth viewport edge auto-panning.
  */
 
 import type { MindNode, MindTree } from '../core/types'
 import type { Box, LayoutResult } from '../layout/types'
 import type { Canvas } from './Canvas'
 
-/** 落在目标节点的哪个区域。'into' = 成为它的最后一个子节点。 */
 export type DropZone = 'before' | 'after' | 'into'
 
-/** `id === null` 表示落在画布空白处 → 新的自由根节点。 */
 export interface DropTarget {
   id: string | null
   zone: DropZone
 }
 
-/** 落点解析结果，可直接喂给 `moveSubtree`。 */
 export interface DropResult {
   parentId: string | null
   index: number
 }
 
-/** 节点上下边缘各 30% 判为「插到前 / 后」，中间 40% 判为「成为子节点」。 */
 const EDGE_RATIO = 0.3
-/** 指针离最近节点超过这个距离（布局坐标）就算落在空白处。留一点容差，免得落在兄弟间隙里就变成建根。 */
 const HIT_TOLERANCE = 12
-/** 指针移动超过这个距离才算拖拽，否则仍是一次单击。 */
 const DRAG_THRESHOLD = 4
+const AUTO_PAN_MARGIN = 48
+const AUTO_PAN_MAX_SPEED = 14
 
-// ── 纯函数：落点判定 ─────────────────────────────────────────────
-
-/** 点到矩形的距离；点在矩形内为 0。 */
 function rectDistance(box: Box, x: number, y: number): number {
   const dx = Math.max(box.x - x, 0, x - (box.x + box.w))
   const dy = Math.max(box.y - y, 0, y - (box.y + box.h))
@@ -54,12 +38,6 @@ function zoneOf(box: Box, y: number): DropZone {
   return 'into'
 }
 
-/**
- * 布局坐标 → 落点。
- *
- * @param order 可见节点 id（文档序）。任意两个节点的矩形不重叠（M3 的验收保证过），
- *   所以一旦命中就可以直接返回，不必比完所有节点。
- */
 export function hitTest(
   order: readonly string[],
   boxes: LayoutResult,
@@ -95,26 +73,22 @@ function isDescendantOf(node: MindNode, maybeAncestor: MindNode): boolean {
   return false
 }
 
-/**
- * 落点 → `moveSubtree` 的参数。非法落点返回 null。
- *
- * 非法的只有一类：目标是被拖节点自身或它的后代（附录 A.7.4 第 1 步）。
- * 这里返回 null 而不是抛错，是因为【拖拽过程中就要把这种落点标成不可选】——
- * 等松手了才报错，用户已经白拖了一趟。
- *
- * `index` 一律是【剔除被拖节点之后】的兄弟数组下标，与 `moveSubtree` 的约定一致。
- */
 export function resolveDrop(tree: MindTree, dragId: string, target: DropTarget): DropResult | null {
   const node = tree.byId.get(dragId)
-  if (!node) return null
+  if (!node || node.depth === 0) return null
 
-  // 画布空白 → 成为最后一个自由根
   if (target.id === null) {
     return { parentId: null, index: tree.root.children.filter((c) => c !== node).length }
   }
 
-  const t = tree.byId.get(target.id)
+  const t = target.id === tree.root.id ? tree.root : tree.byId.get(target.id)
   if (!t || t === node || isDescendantOf(t, node)) return null
+
+  // Level-0 decorative document root only accepts 'into' drops (promoting to H1 root).
+  if (t.depth === 0) {
+    if (target.zone !== 'into') return null
+    return { parentId: null, index: tree.root.children.filter((c) => c !== node).length }
+  }
 
   if (target.zone === 'into') {
     return { parentId: t.id, index: t.children.filter((c) => c !== node).length }
@@ -131,34 +105,21 @@ export function resolveDrop(tree: MindTree, dragId: string, target: DropTarget):
   }
 }
 
-/**
- * 落点与节点当前位置完全相同 → 这次拖拽什么都不该做。
- *
- * `moveSubtree` 对原地移动是幂等的（有测试），但仍会产生一次写入和一次可撤销的变更。
- * 手一抖把节点拖起来又放回原处，不该在笔记的撤销栈里留下一格。
- */
 export function isSamePosition(tree: MindTree, dragId: string, result: DropResult): boolean {
   const node = tree.byId.get(dragId)
   const parent = node?.parent
   if (!node || !parent) return false
   if ((parent.depth > 0 ? parent.id : null) !== result.parentId) return false
-  // result.index 是【剔除本节点之后】的下标：把它从 children 里抽掉再插回原下标，就是原地。
   return result.index === parent.children.indexOf(node)
 }
-
-// ── 控制器 ──────────────────────────────────────────────────────
 
 export interface DragHooks {
   canvas: Canvas
   tree: () => MindTree | null
   boxes: () => LayoutResult
-  /** 可见节点 id，文档序。 */
   order: () => readonly string[]
-  /** 编辑态下不允许拖拽。 */
   enabled: () => boolean
-  /** 松手且落点合法时调用。 */
   onDrop: (dragId: string, result: DropResult) => void
-  /** 拖拽视觉：被拖走的整棵子树（置灰）、当前「成为其子节点」的目标（高亮）。 */
   onVisual: (dragging: ReadonlySet<string>, into: string | null) => void
 }
 
@@ -169,17 +130,15 @@ export class DragController {
   private pointerId: number | null = null
   private candidate: string | null = null
   private dragId: string | null = null
-  /** 被拖走的整棵子树。开始时算一次，拖拽过程中不会变。 */
   private draggingIds: ReadonlySet<string> = new Set()
   private startX = 0
   private startY = 0
-  /** 视口矩形在一次拖拽内不会变，开始时读一次就够——绝不逐节点、逐帧读。 */
   private rect: DOMRect | null = null
   private target: DropTarget = { id: null, zone: 'into' }
   private result: DropResult | null = null
-  /** 刚刚拖完，紧随其后的那次 click 不该再触发选中与跳转。 */
   private dragged = false
   private frame: number | null = null
+  private panFrame: number | null = null
   private pending: { x: number; y: number } | null = null
 
   constructor(
@@ -191,6 +150,10 @@ export class DragController {
     layer.addEventListener('pointermove', this.onPointerMove)
     layer.addEventListener('pointerup', this.onPointerUp)
     layer.addEventListener('pointercancel', this.onPointerCancel)
+  }
+
+  private win(): Window {
+    return this.layer.ownerDocument?.defaultView ?? window
   }
 
   destroy(): void {
@@ -206,32 +169,25 @@ export class DragController {
     return this.dragId !== null
   }
 
-  /** Esc / 视图关闭：放弃这次拖拽，什么都不写。 */
   cancel(): void {
-    // A second finger or a lock can arrive before the drag threshold is crossed.
     this.dragged = false
     this.reset()
   }
 
-  /**
-   * 「刚才那下是拖拽吗」——供 click 处理器询问一次。
-   * 拖完松手浏览器还会补一个 click，不吃掉它就会顺手跳转到笔记里去。
-   */
   consumeClick(): boolean {
     const was = this.dragged
     this.dragged = false
     return was
   }
 
-  // ── 事件 ────────────────────────────────────────────────────
-
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 || this.pointerId !== null || !this.hooks.enabled()) return
     const el = (e.target as HTMLElement).closest<HTMLElement>('.om-node')
-    // 折叠按钮是它自己的点击区，不能一按就被当成要拖动
-    if (!el || (e.target as HTMLElement).closest('.om-toggle, .om-body-button')) return
+    if (!el || (e.target as HTMLElement).closest('.om-toggle, .om-body-btn')) return
     const id = el.dataset['nodeId']
     if (!id) return
+    const node = this.hooks.tree()?.byId.get(id)
+    if (node && node.depth === 0) return
 
     this.pointerId = e.pointerId
     this.candidate = id
@@ -246,14 +202,14 @@ export class DragController {
       if (moved < DRAG_THRESHOLD) return
       if (!this.begin()) return
     }
-    // 每帧只算一次落点：pointermove 可能一秒来上百个
     this.pending = { x: e.clientX, y: e.clientY }
     if (this.frame === null) {
-      this.frame = window.requestAnimationFrame(() => {
+      this.frame = this.win().requestAnimationFrame(() => {
         this.frame = null
         this.update()
       })
     }
+    this.ensureAutoPan()
   }
 
   private readonly onPointerUp = (e: PointerEvent): void => {
@@ -274,13 +230,11 @@ export class DragController {
     this.reset()
   }
 
-  // ── 内部 ────────────────────────────────────────────────────
-
   private begin(): boolean {
     const id = this.candidate
     const tree = this.hooks.tree()
     const node = id === null ? null : tree?.byId.get(id)
-    if (!id || !node) return false
+    if (!id || !node || node.depth === 0) return false
 
     this.dragId = id
     this.rect = this.hooks.canvas.viewportRect()
@@ -288,14 +242,42 @@ export class DragController {
       this.layer.setPointerCapture(this.pointerId)
     }
     this.hooks.canvas.viewport.classList.add('is-dragging')
-    // 焦点收回导图：拖拽中按 Esc 要能取消（键盘在 MindmapView 上）
     this.hooks.canvas.focus()
     this.draggingIds = subtreeIds(node)
     this.hooks.onVisual(this.draggingIds, null)
     return true
   }
 
-  /** 指针位置 → 落点 → 指示线。这是拖拽过程里唯一会跑的计算。 */
+  private edgeDelta(pos: number, min: number, max: number): number {
+    if (max - min <= AUTO_PAN_MARGIN * 2) return 0
+    if (pos < min + AUTO_PAN_MARGIN) {
+      const ratio = Math.min(1, (min + AUTO_PAN_MARGIN - pos) / AUTO_PAN_MARGIN)
+      return ratio * AUTO_PAN_MAX_SPEED
+    }
+    if (pos > max - AUTO_PAN_MARGIN) {
+      const ratio = Math.min(1, (pos - (max - AUTO_PAN_MARGIN)) / AUTO_PAN_MARGIN)
+      return -ratio * AUTO_PAN_MAX_SPEED
+    }
+    return 0
+  }
+
+  private ensureAutoPan(): void {
+    if (this.panFrame !== null || !this.dragId || !this.rect || !this.pending) return
+    const dx = this.edgeDelta(this.pending.x, this.rect.left, this.rect.right)
+    const dy = this.edgeDelta(this.pending.y, this.rect.top, this.rect.bottom)
+    if (dx === 0 && dy === 0) return
+    this.panFrame = this.win().requestAnimationFrame(() => {
+      this.panFrame = null
+      if (!this.dragId || !this.rect || !this.pending) return
+      const vx = this.edgeDelta(this.pending.x, this.rect.left, this.rect.right)
+      const vy = this.edgeDelta(this.pending.y, this.rect.top, this.rect.bottom)
+      if (vx === 0 && vy === 0) return
+      this.hooks.canvas.panBy(vx, vy, false)
+      this.update()
+      this.ensureAutoPan()
+    })
+  }
+
   private update(): void {
     const p = this.pending
     const tree = this.hooks.tree()
@@ -303,9 +285,10 @@ export class DragController {
     if (!p || !tree || !dragId || !this.rect) return
 
     const { x, y } = this.hooks.canvas.toContent(this.rect, p.x, p.y)
-    this.target = hitTest(this.hooks.order(), this.hooks.boxes(), x, y)
+    let target = hitTest(this.hooks.order(), this.hooks.boxes(), x, y)
+    if (target.id === tree.root.id) target = { id: tree.root.id, zone: 'into' }
+    this.target = target
     const result = resolveDrop(tree, dragId, this.target)
-    // 原地放下不算一次移动，指示线照常给——用户看得见「放回原处」是有效操作
     this.result = result && isSamePosition(tree, dragId, result) ? null : result
     this.paint(result !== null)
   }
@@ -313,7 +296,6 @@ export class DragController {
   private paint(valid: boolean): void {
     const vp = this.hooks.canvas.viewport
     const t = this.target
-    // 非法落点：不画指示线 + 光标变禁止符，落点在视觉上就是不可选的
     vp.classList.toggle('is-drop-invalid', !valid)
     vp.classList.toggle('is-drop-root', valid && t.id === null)
 
@@ -336,9 +318,14 @@ export class DragController {
   }
 
   private reset(): void {
+    const win = this.win()
     if (this.frame !== null) {
-      window.cancelAnimationFrame(this.frame)
+      win.cancelAnimationFrame(this.frame)
       this.frame = null
+    }
+    if (this.panFrame !== null) {
+      win.cancelAnimationFrame(this.panFrame)
+      this.panFrame = null
     }
     if (this.pointerId !== null && this.layer.hasPointerCapture(this.pointerId)) {
       this.layer.releasePointerCapture(this.pointerId)
@@ -358,7 +345,6 @@ export class DragController {
   }
 }
 
-/** 节点自身 + 全部后代的 id。拖拽时整棵子树一起置灰——它们是跟着走的。 */
 export function subtreeIds(node: MindNode): Set<string> {
   const out = new Set<string>()
   const walk = (n: MindNode): void => {

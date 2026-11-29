@@ -31,7 +31,14 @@ export class Connectors {
    *   overflow 救不了它。分支向左时所有 x ≤ 0，右下角正好是 0——一钳成 0，
    *   整张图的连线会一条都不画（原 M9 的分支向左连线消失就是这个）。
    */
-  render(nodes: MindNode[], boxes: LayoutResult, style: BranchStyle, width: number, height: number): void {
+  render(
+    nodes: MindNode[],
+    boxes: LayoutResult,
+    style: BranchStyle,
+    width: number,
+    height: number,
+    cullRect: Box | null = null,
+  ): void {
     let d = ''
     for (const node of nodes) {
       const parent = node.parent
@@ -39,6 +46,16 @@ export class Connectors {
       const from = boxes.get(parent.id) // 虚拟 root 没有 Box，根节点因此没有入边
       const to = boxes.get(node.id)
       if (!from || !to) continue
+      if (cullRect) {
+        const minX = Math.min(from.x, to.x)
+        const maxX = Math.max(from.x + from.w, to.x + to.w)
+        const minY = Math.min(from.y, to.y)
+        const maxY = Math.max(from.y + from.h, to.y + to.h)
+        if (maxX <= cullRect.x || minX >= cullRect.x + cullRect.w ||
+            maxY <= cullRect.y || minY >= cullRect.y + cullRect.h) {
+          continue
+        }
+      }
       d += edgePath(from, to, style)
     }
 

@@ -5,15 +5,22 @@ import { StyleStore } from '../src/settings/StyleStore'
 describe('new defaults without migrating user choices', () => {
   it('uses the five requested defaults only for new or missing values', () => {
     const settings = normalizeSettings(null)
-    expect(settings).toMatchObject({ gracefulAnimation: true, strictLineBreak: false, listNodes: false })
+    expect(settings).toMatchObject({
+      gracefulAnimation: true,
+      strictLineBreak: false,
+      listNodes: false,
+      followCursor: true,
+      showZoomIndicator: true,
+    })
     expect(settings.styles.defaults).toMatchObject({ branch: 'elbow', scheme: 'blue', colorByLevel: false })
-    const partial = normalizeSettings({ listNodes: true, styles: { defaults: { scheme: 'warm' } } })
+    const partial = normalizeSettings({ listNodes: true, followCursor: false, styles: { defaults: { scheme: 'warm' } } })
     expect(partial.listNodes).toBe(true)
+    expect(partial.followCursor).toBe(false)
     expect(partial.styles.defaults).toMatchObject({ branch: 'elbow', scheme: 'warm' })
   })
   it('preserves every explicit old setting and per-note style on upgrade', () => {
     const saved = {
-      gracefulAnimation: false, strictLineBreak: true, listNodes: true,
+      gracefulAnimation: false, strictLineBreak: true, listNodes: true, followCursor: false,
       styles: { defaults: { branch: 'curve', scheme: 'theme', colorByLevel: true },
         perFile: { 'note.md': { branch: 'straight', scheme: 'green', fontScale: 1.2 } } },
     }

@@ -1,22 +1,18 @@
 /**
- * 节点身份稳定性。见 操作手册.md 第 4.5 节。
- *
- * 每次 re-parse 都会产出全新对象，直接用新对象会让折叠态和选中态在每次按键后丢失。
- * reconcile 把旧树的 id / collapsed 迁移到新树上。
- *
- * 【禁止】import 任何 obsidian API。
+ * Node identity stability across re-parses.
+ * Zero obsidian dependency.
  */
 
 import type { MindNode, MindTree } from './types'
 
-/** 归一化编辑距离阈值：小于此值认为「用户正在改这个节点的字」。 */
 const SIMILAR_THRESHOLD = 0.5
 
-/**
- * Levenshtein 距离，滚动两行。
- *
- * 节点文本是标题，通常很短；长度差已超过阈值时直接短路，不进 DP。
- */
+export interface CrossParentHint {
+  movedId: string
+  parentId: string | null
+  index: number
+}
+
 function editDistance(a: string, b: string): number {
   if (a === b) return 0
   if (a.length === 0) return b.length
@@ -39,7 +35,6 @@ function editDistance(a: string, b: string): number {
   return prev[b.length] ?? 0
 }
 
-/** 归一化编辑距离 < 50%。 */
 function isSimilar(a: string, b: string): boolean {
   const max = Math.max(a.length, b.length)
   if (max === 0) return true
@@ -47,34 +42,33 @@ function isSimilar(a: string, b: string): boolean {
   return editDistance(a, b) / max < SIMILAR_THRESHOLD
 }
 
-/**
- * 同一父节点下的子节点配对。按第 4.5 节的优先级分三轮贪心：
- * 1. text 与 kind 都相同
- * 2. text 相同（kind 不同 = 发生了跨界转换）
- * 3. 同下标 且 编辑距离 < 50%（用户正在改这个节点的字）
- */
-function matchChildren(oldChildren: MindNode[], newChildren: MindNode[]): Map<MindNode, MindNode> {
+function matchChildren(
+  oldChildren: MindNode[],
+  newChildren: MindNode[],
+  skipOld?: ReadonlySet<MindNode>,
+  skipNew?: ReadonlySet<MindNode>,
+): Map<MindNode, MindNode> {
   const pairs = new Map<MindNode, MindNode>()
   const usedOld = new Set<MindNode>()
 
   const exact = (key: (node: MindNode) => string): void => {
     const buckets = new Map<string, { nodes: MindNode[]; index: number }>()
     for (const old of oldChildren) {
-      if (usedOld.has(old)) continue
+      if (usedOld.has(old) || skipOld?.has(old)) continue
       const k = key(old), bucket = buckets.get(k)
       if (bucket) bucket.nodes.push(old); else buckets.set(k, { nodes: [old], index: 0 })
     }
     for (const node of newChildren) {
-      if (pairs.has(node)) continue
+      if (pairs.has(node) || skipNew?.has(node)) continue
       const bucket = buckets.get(key(node)), old = bucket?.nodes[bucket.index]
       if (old && bucket) { bucket.index++; pairs.set(node, old); usedOld.add(old) }
     }
   }
-  exact(node => JSON.stringify([node.kind, node.text]))
+  exact(node => `${node.kind}\0${node.text}`)
   exact(node => node.text)
   for (let i = 0; i < newChildren.length; i++) {
     const node = newChildren[i]!, old = oldChildren[i]
-    if (old && !pairs.has(node) && !usedOld.has(old) && isSimilar(old.text, node.text)) {
+    if (old && !pairs.has(node) && !skipNew?.has(node) && !usedOld.has(old) && !skipOld?.has(old) && isSimilar(old.text, node.text)) {
       pairs.set(node, old); usedOld.add(old)
     }
   }
@@ -82,7 +76,6 @@ function matchChildren(oldChildren: MindNode[], newChildren: MindNode[]): Map<Mi
   return pairs
 }
 
-/** 旧树里用过的最大编号，新 id 从它之后接着发，保证不与复用的 id 撞车。 */
 function maxIdNumber(tree: MindTree): number {
   let max = 0
   for (const id of tree.byId.keys()) {
@@ -92,27 +85,44 @@ function maxIdNumber(tree: MindTree): number {
   return max
 }
 
-/**
- * 把 oldTree 的 id / collapsed 迁移到 newTree。
- *
- * 【原地修改 newTree】并返回它——newTree 是刚 parse 出来的临时对象，
- * 复制一份只是浪费。oldTree 不会被修改。
- */
-export function reconcile(oldTree: MindTree | null, newTree: MindTree): MindTree {
+export function reconcile(
+  oldTree: MindTree | null,
+  newTree: MindTree,
+  hint?: CrossParentHint,
+): MindTree {
   if (!oldTree) return newTree
 
   let counter = maxIdNumber(oldTree)
   const nextId = (): string => `n${++counter}`
 
+  // Optional explicit cross-parent move hint (drag / promote / demote):
+  // maps the moved node to its exact target position before normal sibling matching
+  // so its ID, descendant IDs, collapsed states, and layout motion stay intact.
+  const preMatchedNew = new Map<MindNode, MindNode>()
+  const skipOld = new Set<MindNode>()
+  const skipNew = new Set<MindNode>()
+  if (hint) {
+    const oldMoved = oldTree.byId.get(hint.movedId)
+    const oldParentId = oldMoved?.parent && oldMoved.parent.depth > 0 ? oldMoved.parent.id : null
+    if (oldMoved && oldParentId !== hint.parentId) {
+      const targetParent = hint.parentId === null ? newTree.root : findNewParent(oldTree, newTree, hint.parentId)
+      const newMoved = targetParent?.children[hint.index]
+      if (newMoved && newMoved.text === oldMoved.text) {
+        preMatchedNew.set(newMoved, oldMoved)
+        skipOld.add(oldMoved)
+        skipNew.add(newMoved)
+      }
+    }
+  }
+
   newTree.byId.clear()
   newTree.root.id = oldTree.root.id
   newTree.root.collapsed = oldTree.root.collapsed
 
-  /** oldNode 为 null 表示这一整支都是新增的，直接发新 id。 */
   const walk = (oldNode: MindNode | null, newNode: MindNode): void => {
-    const pairs = oldNode ? matchChildren(oldNode.children, newNode.children) : null
+    const pairs = oldNode ? matchChildren(oldNode.children, newNode.children, skipOld, skipNew) : null
     for (const child of newNode.children) {
-      const matched = pairs?.get(child) ?? null
+      const matched = preMatchedNew.get(child) ?? pairs?.get(child) ?? null
       if (matched) {
         child.id = matched.id
         child.collapsed = matched.collapsed
@@ -126,4 +136,25 @@ export function reconcile(oldTree: MindTree | null, newTree: MindTree): MindTree
   walk(oldTree.root, newTree.root)
 
   return newTree
+}
+
+function findNewParent(oldTree: MindTree, newTree: MindTree, oldParentId: string): MindNode | null {
+  const chain: MindNode[] = []
+  let cur = oldTree.byId.get(oldParentId)
+  while (cur && cur.depth > 0) {
+    chain.push(cur)
+    cur = cur.parent ?? undefined
+  }
+  chain.reverse()
+  let parent = newTree.root
+  for (const step of chain) {
+    const match = matchChildren(step.parent?.children ?? [], parent.children).entries()
+    let found: MindNode | null = null
+    for (const [newChild, oldChild] of match) {
+      if (oldChild === step) { found = newChild; break }
+    }
+    if (!found) return null
+    parent = found
+  }
+  return parent
 }

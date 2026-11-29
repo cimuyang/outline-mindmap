@@ -1,20 +1,76 @@
+import { Notice, Platform, type App } from 'obsidian'
+import { t } from '../i18n'
 import { imagePdf } from './imagePdf'
 
 export class ExportSizeError extends Error {}
 
 const SVG = 'http://www.w3.org/2000/svg'
 
-/** Capture the visible branches in map coordinates, independent of pan and zoom. */
+function isLightColor(cssColor: string): boolean {
+  const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(cssColor)
+  if (!m) return false
+  const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  return (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255 > 0.65
+}
+
+/** Inline MathJax <use> glyph definitions referenced inside a cloned SVG so formulas remain vectors. */
+function inlineMathSymbols(doc: Document, mathSvg: SVGSVGElement): void {
+  const uses = Array.from(mathSvg.querySelectorAll('use'))
+  if (!uses.length) return
+  let defs = mathSvg.querySelector('defs')
+  if (!defs) {
+    defs = doc.createElementNS(SVG, 'defs')
+    mathSvg.insertBefore(defs, mathSvg.firstChild)
+  }
+  const copied = new Set<string>()
+  for (const use of uses) {
+    const href = use.getAttribute('href') ?? use.getAttribute('xlink:href')
+    if (!href || !href.startsWith('#')) continue
+    const id = href.slice(1)
+    if (copied.has(id)) continue
+    const source = doc.getElementById(id)
+    if (source) {
+      defs.appendChild(source.cloneNode(true))
+      copied.add(id)
+    }
+  }
+}
+
+/** Binary search the end offset on the same visual line as `start` in O(log n) layout reads. */
+function findLineEnd(range: Range, item: Node, start: number, total: number): number {
+  range.setStart(item, start)
+  range.setEnd(item, Math.min(total, start + 1))
+  const baseTop = range.getBoundingClientRect().top
+  let lo = start + 1
+  let hi = total
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1
+    range.setStart(item, Math.max(start, mid - 1))
+    range.setEnd(item, mid)
+    const rect = range.getBoundingClientRect()
+    if (Math.abs(rect.top - baseTop) <= 1) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
+/** Capture visible branches in map coordinates, independent of pan and zoom. */
 export async function exportMap(
-  content: HTMLElement, name: string, format: 'svg' | 'png' | 'pdf', background: string,
-  density = 2, page: 'fit' | 'landscape' | 'portrait' = 'fit', padding = 24,
+  content: HTMLElement,
+  name: string,
+  format: 'svg' | 'png' | 'pdf',
+  background: string,
+  density = 2,
+  page: 'fit' | 'landscape' | 'portrait' = 'fit',
+  padding = 24,
+  app?: App,
 ): Promise<void> {
   const doc = content.ownerDocument
-  const win = doc.defaultView!
+  const win = doc.defaultView ?? window
   const nodes = Array.from(content.querySelectorAll<HTMLElement>('.om-node[data-node-id]:not(.is-hidden)'))
   if (!nodes.length) throw new Error('Empty mindmap')
   const origin = content.getBoundingClientRect()
-  const scale = new DOMMatrixReadOnly(win.getComputedStyle(content).transform).a
+  const scale = new DOMMatrixReadOnly(win.getComputedStyle(content).transform).a || 1
   const x = (value: number) => (value - origin.left) / scale
   const y = (value: number) => (value - origin.top) / scale
   const boxes = nodes.map(node => node.getBoundingClientRect())
@@ -22,6 +78,8 @@ export async function exportMap(
   const top = Math.floor(Math.min(...boxes.map(box => y(box.top)))) - padding
   const width = Math.ceil(Math.max(...boxes.map(box => x(box.right)))) - left + padding
   const height = Math.ceil(Math.max(...boxes.map(box => y(box.bottom)))) - top + padding
+
+  const whitePaper = format === 'pdf' && (!background || background === '#fff' || background === '#ffffff')
 
   function element<K extends keyof SVGElementTagNameMap>(
     tag: K, attributes: Record<string, string | number>, parent?: SVGElement,
@@ -37,8 +95,9 @@ export async function exportMap(
   const path = content.querySelector('.om-edges')
   if (path) {
     const style = win.getComputedStyle(path)
+    const stroke = whitePaper && isLightColor(style.stroke) ? '#9aa0a6' : style.stroke
     element('path', {
-      d: path.getAttribute('d') ?? '', fill: 'none', stroke: style.stroke,
+      d: path.getAttribute('d') ?? '', fill: 'none', stroke,
       'stroke-width': style.strokeWidth, 'stroke-linecap': style.strokeLinecap,
     }, svg)
   }
@@ -47,37 +106,54 @@ export async function exportMap(
     const box = boxes[index]!
     const style = win.getComputedStyle(node)
     const bx = x(box.left), by = y(box.top), w = box.width / scale, h = box.height / scale
+    const fill = whitePaper && isLightColor(style.backgroundColor) === false && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+      ? '#f6f8fa' : style.backgroundColor
+    const stroke = whitePaper && isLightColor(style.borderTopColor) ? '#d0d7de' : style.borderTopColor
     element('rect', {
       x: bx, y: by, width: w, height: h, rx: Math.min(parseFloat(style.borderRadius) || 0, h / 2),
-      fill: style.backgroundColor,
-      stroke: parseFloat(style.borderTopWidth) ? style.borderTopColor : 'none',
+      fill,
+      stroke: parseFloat(style.borderTopWidth) ? stroke : 'none',
       'stroke-width': parseFloat(style.borderTopWidth) || 0,
     }, svg)
     if (parseFloat(style.borderBottomWidth) && style.borderBottomColor !== style.borderTopColor) {
-      element('line', { x1: bx, x2: bx + w, y1: by + h, y2: by + h,
-        stroke: style.borderBottomColor, 'stroke-width': style.borderBottomWidth }, svg)
+      element('line', {
+        x1: bx, x2: bx + w, y1: by + h, y2: by + h,
+        stroke: whitePaper && isLightColor(style.borderBottomColor) ? '#d0d7de' : style.borderBottomColor,
+        'stroke-width': style.borderBottomWidth,
+      }, svg)
     }
     const label = node.querySelector('.om-node-text')
     if (!label) continue
     for (const formula of Array.from(label.querySelectorAll<HTMLElement>('[data-om-formula]'))) {
       const rect = formula.getBoundingClientRect()
       const mathSvg = formula.querySelector('svg')
-      if (mathSvg && !mathSvg.querySelector('use')) {
+      const font = win.getComputedStyle(formula)
+      const ink = whitePaper && isLightColor(font.color) ? '#1f2328' : font.color
+      if (mathSvg) {
         const glyphs = mathSvg.cloneNode(true) as SVGSVGElement
-        glyphs.setAttribute('x', String(x(rect.left)))
-        glyphs.setAttribute('y', String(y(rect.top)))
-        glyphs.setAttribute('width', String(rect.width / scale))
-        glyphs.setAttribute('height', String(rect.height / scale))
-        glyphs.style.color = win.getComputedStyle(formula).color
-        svg.appendChild(glyphs)
-      } else {
-        const font = win.getComputedStyle(formula)
-        const fallback = element('text', { x: x(rect.left), y: y(rect.bottom), fill: font.color,
-          'font-family': 'monospace', 'font-size': font.fontSize, textLength: rect.width / scale,
-          lengthAdjust: 'spacingAndGlyphs' }, svg)
-        fallback.textContent = formula.dataset.omFormula ?? ''
+        inlineMathSymbols(doc, glyphs)
+        const unresolvedUse = Array.from(glyphs.querySelectorAll('use')).some(use => {
+          const href = use.getAttribute('href') ?? use.getAttribute('xlink:href')
+          return href?.startsWith('#') && !glyphs.querySelector(href)
+        })
+        if (!unresolvedUse) {
+          glyphs.setAttribute('x', String(x(rect.left)))
+          glyphs.setAttribute('y', String(y(rect.top)))
+          glyphs.setAttribute('width', String(rect.width / scale))
+          glyphs.setAttribute('height', String(rect.height / scale))
+          glyphs.style.color = ink
+          svg.appendChild(glyphs)
+          continue
+        }
       }
+      const fallback = element('text', {
+        x: x(rect.left), y: y(rect.bottom), fill: ink,
+        'font-family': 'monospace', 'font-size': font.fontSize, textLength: rect.width / scale,
+        lengthAdjust: 'spacingAndGlyphs',
+      }, svg)
+      fallback.textContent = formula.dataset.omFormula ?? ''
     }
+
     const walker = doc.createTreeWalker(label, NodeFilter.SHOW_TEXT)
     const range = doc.createRange()
     for (let item = walker.nextNode(); item; item = walker.nextNode()) {
@@ -85,6 +161,7 @@ export async function exportMap(
       const parent = item.parentElement
       if (!parent || !value || parent.closest('[data-om-formula]')) continue
       const font = win.getComputedStyle(parent)
+      const ink = whitePaper && isLightColor(font.color) ? '#1f2328' : font.color
       let textBackground = 'transparent'
       for (let ancestor: HTMLElement | null = parent; ancestor && ancestor !== label; ancestor = ancestor.parentElement) {
         if (ancestor.matches('.om-search-match')) continue
@@ -98,11 +175,13 @@ export async function exportMap(
         const baseline = y(rect.bottom) - (rect.height / scale - parseFloat(font.fontSize)) / 2
           - parseFloat(font.fontSize) * 0.16
         if (textBackground !== 'transparent') {
-          element('rect', { x: x(rect.left), y: y(rect.top), width: rect.width / scale,
-            height: rect.height / scale, rx: 2, fill: textBackground }, svg)
+          element('rect', {
+            x: x(rect.left), y: y(rect.top), width: rect.width / scale,
+            height: rect.height / scale, rx: 2, fill: textBackground,
+          }, svg)
         }
         const el = element('text', {
-          x: x(rect.left), y: baseline, fill: font.color, 'font-family': font.fontFamily,
+          x: x(rect.left), y: baseline, fill: ink, 'font-family': font.fontFamily,
           'font-size': font.fontSize, 'font-weight': font.fontWeight, 'font-style': font.fontStyle,
           'text-decoration': font.textDecorationLine,
         }, svg)
@@ -114,24 +193,13 @@ export async function exportMap(
         continue
       }
       let start = 0
-      let end = 0
-      let last: DOMRect | undefined
-      for (const character of value) {
-        range.setStart(item, end)
-        end += character.length
+      while (start < value.length) {
+        const end = findLineEnd(range, item, start, value.length)
+        range.setStart(item, start)
         range.setEnd(item, end)
-        const rect = range.getBoundingClientRect()
-        if (last && Math.abs(last.top - rect.top) > 1) {
-          range.setStart(item, start)
-          range.setEnd(item, end - character.length)
-          draw(value.slice(start, end - character.length), range.getBoundingClientRect())
-          start = end - character.length
-        }
-        last = rect
+        draw(value.slice(start, end), range.getBoundingClientRect())
+        start = end
       }
-      range.setStart(item, start)
-      range.setEnd(item, end)
-      draw(value.slice(start, end), range.getBoundingClientRect())
     }
   }
 
@@ -163,6 +231,15 @@ export async function exportMap(
       URL.revokeObjectURL(source)
     }
   }
+
+  if (Platform.isMobile && app) {
+    const safe = name.replace(/[\\/:*?"<>|]/g, '_') || 'mindmap'
+    const outPath = await app.fileManager.getAvailablePathForAttachment(`${safe}.${format}`)
+    await app.vault.createBinary(outPath, await blob.arrayBuffer())
+    new Notice(t('notice.exportedFile', outPath))
+    return
+  }
+
   const url = URL.createObjectURL(blob)
   const link = doc.body.createEl('a')
   link.href = url

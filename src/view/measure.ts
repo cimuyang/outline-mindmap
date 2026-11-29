@@ -50,21 +50,14 @@ let ctx: CanvasRenderingContext2D | null = null
 
 function context(): CanvasRenderingContext2D | null {
   if (!ctx) {
-    // 这个 canvas 只用来 measureText，永远不进 DOM，所以用 createEl 而不是 createDiv 那套
-    ctx = createEl('canvas').getContext('2d')
+    ctx = (typeof document !== 'undefined' ? document.createElement('canvas') : createEl('canvas')).getContext('2d')
   }
   return ctx
 }
 
-/**
- * 从 Obsidian 的 CSS 变量读字体。主题换了、字号调了都会跟着变。
- * `--font-text` / `--font-text-size` 取不到时退回元素自身的计算值。
- *
- * @param scale 字号缩放（M8 样式项）。缩放后的字号会进 `key`，
- *              因此不同缩放各有各的缓存条目，不会互相污染。
- */
 export function readFont(el: HTMLElement, scale = 1): FontSpec {
-  const cs = getComputedStyle(el)
+  const view = el.ownerDocument?.defaultView ?? window
+  const cs = view.getComputedStyle(el)
   const family = (cs.getPropertyValue('--font-text').trim() || cs.fontFamily || 'sans-serif').trim()
   const monospace = cs.getPropertyValue('--font-monospace').trim() || 'monospace'
   const raw = parseFloat(cs.getPropertyValue('--font-text-size'))

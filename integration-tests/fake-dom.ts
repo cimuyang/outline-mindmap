@@ -22,8 +22,13 @@ export class FakeClassList {
 }
 
 export class FakeElement {
-  get ownerDocument(): { defaultView: typeof globalThis } { return { defaultView: globalThis.window ?? globalThis } }
-  set ownerDocument(value: { defaultView: typeof globalThis }) {
+  get ownerDocument(): { defaultView: typeof globalThis; createDocumentFragment?: () => FakeElement } {
+    return {
+      defaultView: globalThis.window ?? globalThis,
+      createDocumentFragment: () => new FakeElement('#fragment', true),
+    }
+  }
+  set ownerDocument(value: { defaultView: typeof globalThis; createDocumentFragment?: () => FakeElement }) {
     Object.defineProperty(this, 'ownerDocument', { value, configurable: true, writable: true })
   }
   readonly classList = new FakeClassList()
@@ -39,15 +44,80 @@ export class FakeElement {
 
   constructor(readonly tagName = 'div', readonly fragment = false) {}
 
-  createEl(tag: string, options?: { cls?: string; text?: string }): FakeElement {
+  hidden = false
+  value = ''
+  readOnly = false
+  disabled = false
+  selectionStart = 0
+  selectionEnd = 0
+  scrollTop = 0
+  offsetWidth = 360
+  offsetHeight = 260
+  offsetLeft = 0
+  offsetTop = 0
+  clientWidth = 800
+  clientHeight = 600
+  parentElement: FakeElement | null = null
+
+  get style() {
+    const styles = this.styles
+    return {
+      setProperty(k: string, v: string) { styles[k] = v },
+      removeProperty(k: string) { delete styles[k] },
+      get width() { return styles['width'] ?? '' },
+      set width(v: string) { styles['width'] = v },
+      get height() { return styles['height'] ?? '' },
+      set height(v: string) { styles['height'] = v },
+      get color() { return styles['color'] ?? '' },
+      set color(v: string) { styles['color'] = v },
+      get backgroundColor() { return styles['backgroundColor'] ?? '' },
+      set backgroundColor(v: string) { styles['backgroundColor'] = v },
+    }
+  }
+
+  get parentNode(): FakeElement | null { return this.parent }
+
+  setCssProps(props: Record<string, string>): void {
+    Object.assign(this.styles, props)
+  }
+
+  setSelectionRange(start: number, end: number): void {
+    this.selectionStart = start
+    this.selectionEnd = end
+  }
+
+  hasClass(cls: string): boolean {
+    return this.classList.contains(cls)
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    const out: FakeElement[] = []
+    const cls = selector.startsWith('.') ? selector.slice(1).split('.')[0] : null
+    const visit = (node: FakeElement): void => {
+      for (const child of node.children) {
+        if (typeof child === 'string') continue
+        if ((cls && child.classList.contains(cls)) || child.tagName === selector) out.push(child)
+        visit(child)
+      }
+    }
+    visit(this)
+    return out
+  }
+
+  createEl(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeElement {
     const child = new FakeElement(tag)
-    if (options?.cls) child.classList.add(options.cls)
+    if (options?.cls) child.classList.add(...options.cls.split(/\s+/))
     if (options?.text) child.appendText(options.text)
+    for (const [k, v] of Object.entries(options?.attr ?? {})) child.setAttribute(k, v)
     this.appendChild(child)
     return child
   }
 
-  createDiv(options?: { cls?: string }): FakeElement {
+  createDiv(options?: { cls?: string; text?: string }): FakeElement {
     return this.createEl('div', options)
   }
 
@@ -108,6 +178,7 @@ export class FakeElement {
   releasePointerCapture(id: number): void { this.captures.delete(id) }
   getBoundingClientRect(): { left: number; top: number } { return { left: 0, top: 0 } }
   focus(): void {}
+  select(): void {}
   isShown(): boolean { return this.shown }
 
   appendChild(child: FakeElement): FakeElement {
@@ -120,6 +191,7 @@ export class FakeElement {
       return child
     }
     child.parent = this
+    child.parentElement = this
     this.children.push(child)
     return child
   }
@@ -158,6 +230,7 @@ export class FakeElement {
     const index = this.parent.children.indexOf(this)
     if (index >= 0) this.parent.children.splice(index, 1)
     this.parent = null
+    this.parentElement = null
   }
 }
 

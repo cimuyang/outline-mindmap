@@ -10,7 +10,7 @@ async function setup() {
   const app: any = { vault: { on: vi.fn() }, workspace: {
     on: vi.fn(), revealLeaf: vi.fn(async () => {}), getLeavesOfType: () => [],
   } }
-  const plugin = new OutlineMindmapPlugin(app)
+  const plugin = new OutlineMindmapPlugin(app, {} as any)
   plugins.push(plugin)
   await plugin.onload()
   const leaf: any = new WorkspaceLeaf(app)

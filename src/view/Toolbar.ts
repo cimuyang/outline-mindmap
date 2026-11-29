@@ -1,31 +1,23 @@
 /**
- * 顶部工具栏（M7）。主页面与侧边栏两种形态共用同一个 MindmapView，工具栏自然也共用。
- *
- * 两条约束：
- * - 【不抢键盘焦点】。焦点一旦落到按钮上，M5 那条「全键盘」链路就断了，
- *   所以 pointerdown 一律 preventDefault，动作跑完还要 afterAction() 把焦点还给画布。
- * - 【事件委托】。整条工具栏只挂 2 个监听器，按钮做什么写在 data-action 上。
+ * Floating canvas toolbar + optional corner ZoomIndicator.
+ * Never steals keyboard focus from the canvas.
  */
 
-import { label } from './strings'
 import { setIcon } from 'obsidian'
 import { t, type MsgKey } from '../i18n'
 
-/** 工具栏需要的视图能力。视图不把自己整个交出去，只交出这几件事。 */
 export interface ToolbarHooks {
   fit(): void
-  zoom(factor: number): void
+  zoom?(factor: number): void
   expandAll(): void
-  collapseAll(): void
+  collapseAll?(): void
   foldMenu?(event: MouseEvent): void
+  search?(): void
   toggleLock(): void
-  /** 打开样式窗口（M8）。 */
   openStyle(): void
-  /** 每个动作之后把键盘焦点还给画布。 */
   afterAction(): void
 }
 
-/** 一次点击的缩放倍率。与滚轮缩放的手感无关，按钮要「一下就看得出变化」。 */
 const ZOOM_STEP = 1.25
 
 interface ButtonSpec {
@@ -36,9 +28,8 @@ interface ButtonSpec {
 
 const BUTTONS: readonly ButtonSpec[] = [
   { action: 'fit', icon: 'maximize', label: 'tool.fit' },
-  { action: 'zoom-out', icon: 'zoom-out', label: 'tool.zoomOut' },
-  { action: 'zoom-in', icon: 'zoom-in', label: 'tool.zoomIn' },
   { action: 'expand', icon: 'chevrons-up-down', label: 'tool.expand' },
+  { action: 'search', icon: 'search', label: 'tool.search' },
   { action: 'lock', icon: 'lock-open', label: 'tool.lock' },
   { action: 'style', icon: 'palette', label: 'tool.style' },
 ]
@@ -53,10 +44,21 @@ export class Toolbar {
   ) {
     this.el = host.createDiv({ cls: 'om-toolbar' })
     for (const spec of BUTTONS) {
+      if (spec.action === 'search' && !hooks.search) continue
+      if (spec.action === 'search' || (spec.action === 'lock' && !hooks.search)) {
+        this.el.createSpan({ cls: 'om-tool-sep', attr: { 'aria-hidden': 'true' } })
+      }
       this.addButton(spec)
       if (spec.action === 'expand' && hooks.foldMenu) {
-        const more = this.el.createEl('button', { cls: 'om-tool om-fold-menu' }); more.type = 'button'
-        more.dataset.action = 'fold-menu'; more.setAttribute('aria-label', label('展开范围', 'Heading range')); more.setAttribute('aria-haspopup', 'menu'); setIcon(more, 'chevron-down')
+        const more = this.el.createEl('button', { cls: 'om-tool om-fold-menu' })
+        more.type = 'button'
+        more.dataset['action'] = 'fold-menu'
+        more.setAttribute('aria-label', t('tool.foldRange'))
+        more.setAttribute('aria-haspopup', 'menu')
+        setIcon(more, 'chevron-down')
+      }
+      if (spec.action === 'search') {
+        this.el.createSpan({ cls: 'om-tool-sep', attr: { 'aria-hidden': 'true' } })
       }
     }
 
@@ -75,7 +77,6 @@ export class Toolbar {
     btn.type = 'button'
     if (spec.action === 'lock') this.lock = btn
     btn.dataset['action'] = spec.action
-    // Obsidian 用 aria-label 显示气泡提示，顺便也是无障碍名字
     btn.setAttribute('aria-label', t(spec.label))
     setIcon(btn, spec.icon)
     return btn
@@ -96,7 +97,6 @@ export class Toolbar {
     this.lock.setAttribute('aria-label', t(forced ? 'tool.readingLock' : locked ? 'tool.unlock' : 'tool.lock'))
   }
 
-  /** 按下就阻止默认行为：否则浏览器会把焦点挪到按钮上，快捷键随即失效。 */
   private readonly onPointerDown = (e: PointerEvent): void => {
     e.preventDefault()
   }
@@ -106,28 +106,28 @@ export class Toolbar {
     if (!action) return
 
     switch (action) {
-      case 'fold-menu': this.hooks.foldMenu?.(e); return
+      case 'fold-menu':
+        this.hooks.foldMenu?.(e)
+        return
+      case 'search':
+        this.hooks.search?.()
+        return
       case 'fit':
         this.hooks.fit()
         break
       case 'zoom-in':
-        this.hooks.zoom(ZOOM_STEP)
+        this.hooks.zoom?.(ZOOM_STEP)
         break
       case 'zoom-out':
-        this.hooks.zoom(1 / ZOOM_STEP)
+        this.hooks.zoom?.(1 / ZOOM_STEP)
         break
       case 'expand':
         this.hooks.expandAll()
-        break
-      case 'collapse':
-        this.hooks.collapseAll()
         break
       case 'lock':
         if (!this.lock.disabled) this.hooks.toggleLock()
         break
       case 'style':
-        // 这里【不】走 afterAction：焦点得留给刚弹出来的窗口，
-        // 抢回画布的话窗口里的 Esc / Tab 就不听使唤了。关窗时 Obsidian 会把焦点还回来。
         this.hooks.openStyle()
         return
       default:
@@ -135,5 +135,62 @@ export class Toolbar {
     }
     this.hooks.afterAction()
   }
+}
 
+export interface ZoomIndicatorHooks {
+  zoom(factor: number): void
+  resetZoom(): void
+  afterAction(): void
+}
+
+/**
+ * Subtle corner zoom readout with +/- controls for wide panes; auto-hidden on narrow panes
+ * and toggleable off in settings for a pure distraction-free canvas.
+ */
+export class ZoomIndicator {
+  readonly el: HTMLElement
+  private readonly readout: HTMLButtonElement
+  private visible = true
+
+  constructor(host: HTMLElement, hooks: ZoomIndicatorHooks) {
+    this.el = host.createDiv({ cls: 'om-zoom-hud' })
+
+    const outBtn = this.el.createEl('button', { cls: 'om-zoom-btn' })
+    outBtn.type = 'button'
+    outBtn.setAttribute('aria-label', t('zoom.out'))
+    setIcon(outBtn, 'minus')
+    outBtn.onclick = () => { hooks.zoom(1 / ZOOM_STEP); hooks.afterAction() }
+
+    this.readout = this.el.createEl('button', { cls: 'om-zoom-readout', text: '100%' })
+    this.readout.type = 'button'
+    this.readout.setAttribute('aria-label', t('zoom.reset'))
+    this.readout.onclick = () => { hooks.resetZoom(); hooks.afterAction() }
+
+    const inBtn = this.el.createEl('button', { cls: 'om-zoom-btn' })
+    inBtn.type = 'button'
+    inBtn.setAttribute('aria-label', t('zoom.in'))
+    setIcon(inBtn, 'plus')
+    inBtn.onclick = () => { hooks.zoom(ZOOM_STEP); hooks.afterAction() }
+
+    this.el.addEventListener('pointerdown', this.onPointerDown)
+  }
+
+  setScale(scale: number): void {
+    this.readout.setText(`${Math.round(scale * 100)}%`)
+  }
+
+  setVisible(visible: boolean): void {
+    if (this.visible === visible) return
+    this.visible = visible
+    this.el.toggleClass('is-hidden', !visible)
+  }
+
+  destroy(): void {
+    this.el.removeEventListener('pointerdown', this.onPointerDown)
+    this.el.remove()
+  }
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    e.preventDefault()
+  }
 }

@@ -17,13 +17,28 @@ export class TFile {
 }
 export class Component {
   cleanups: (() => void)[] = []
+  children: Component[] = []
   register(fn: () => void): void { this.cleanups.push(fn) }
+  addChild<T extends Component>(child: T): T { this.children.push(child); return child }
+  removeChild(child: Component): void {
+    const idx = this.children.indexOf(child)
+    if (idx >= 0) this.children.splice(idx, 1)
+    child.unload()
+  }
+  load(): void {}
+  onunload(): void {}
   registerDomEvent(el: any, type: string, callback: any, capture?: boolean): void {
     el.addEventListener(type, callback, capture)
     this.register(() => el.removeEventListener(type, callback, capture))
   }
   registerEvent(_event: unknown): void {}
-  unload(): void { for (const fn of this.cleanups.reverse()) fn() }
+  unload(): void {
+    for (const fn of [...this.cleanups].reverse()) fn()
+    this.cleanups.length = 0
+    for (const child of [...this.children]) child.unload()
+    this.children.length = 0
+    this.onunload()
+  }
 }
 export class ItemView extends Component {
   app: any
@@ -60,11 +75,72 @@ export class Plugin extends Component {
   addRibbonIcon(..._args: unknown[]): void {}
   addCommand(_command: unknown): void {}
 }
-export class PluginSettingTab { constructor(..._args: unknown[]) {} }
+export class PluginSettingTab {
+  containerEl = new FakeElement('div')
+  constructor(public app?: any, public plugin?: any) {}
+  display(): void {}
+}
 export class Modal {}
-export class Setting {}
-export class Menu {}
+export class Setting {
+  settingEl = new FakeElement('div')
+  controlEl = this.settingEl.createDiv({ cls: 'setting-item-control' })
+  constructor(containerEl?: FakeElement) { containerEl?.appendChild?.(this.settingEl) }
+  setName(name = ''): this { this.settingEl.dataset['name'] = name; return this }
+  setDesc(): this { return this }
+  setHeading(): this { return this }
+  setClass(cls: string): this { this.settingEl.addClass(cls); return this }
+  addToggle(cb: (c: any) => void): this {
+    let val = false
+    const c = {
+      setValue: (v: boolean) => { val = v; return c },
+      onChange: (fn: (v: boolean) => void) => {
+        ;(this.settingEl as any)._toggle = (v = !val) => { val = v; fn(v) }
+        return c
+      },
+    }
+    cb(c); return this
+  }
+  addSlider(cb: (c: any) => void): this {
+    const c = { sliderEl: new FakeElement('input'), setLimits: () => c, setValue: () => c, onChange: () => c }
+    cb(c); return this
+  }
+  addDropdown(cb: (c: any) => void): this {
+    const c = { addOption: () => c, setValue: () => c, onChange: () => c }
+    cb(c); return this
+  }
+  addButton(cb: (c: any) => void): this {
+    const c = { setButtonText: () => c, onClick: () => c }
+    cb(c); return this
+  }
+  addColorPicker(cb: (c: any) => void): this {
+    const c = { setValue: () => c, onChange: () => c }
+    cb(c); return this
+  }
+}
+export class Menu {
+  static last: Menu | null = null
+  items: Array<{ title?: string; [k: string]: any }> = []
+  constructor() { Menu.last = this }
+  addItem(cb: (item: any) => void): this {
+    const item: { title?: string; [k: string]: any } = {
+      setTitle: (title: string) => { item.title = title; return item },
+      setIcon: () => item,
+      setDisabled: () => item,
+      setChecked: () => item,
+      onClick: () => item,
+      setSubmenu: () => new Menu(),
+    }
+    cb(item)
+    this.items.push(item)
+    return this
+  }
+  addSeparator(): this { return this }
+  showAtPosition(): this { return this }
+  showAtMouseEvent(): this { return this }
+}
 export class Notice { constructor(public message: string) {} }
+export const MarkdownRenderer = { render: async () => {} }
+export const Platform = { isMobile: false }
 export const moment = { locale: () => 'zh' }
 export const loadMathJax = async (): Promise<void> => {}
 export const setIcon = (): void => {}

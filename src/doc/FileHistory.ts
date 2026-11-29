@@ -1,12 +1,13 @@
 /** Session-only history shared by all maps. File identity survives renames. */
 export type HistoryDirection = 'undo' | 'redo'
 export interface HistoryEntry { before: string; after: string }
-interface History { undo: HistoryEntry[]; redo: HistoryEntry[] }
+interface History { undo: HistoryEntry[]; redo: HistoryEntry[]; chars: number }
 
 export class FileHistory<K extends object> {
   private readonly histories = new Map<K, History>()
   private readonly queues = new WeakMap<K, Promise<unknown>>()
   private readonly listeners = new Set<(file: K, text: string) => void>()
+  private totalChars = 0
 
   constructor(private readonly maxEntries = 100, private readonly maxChars = 4_000_000,
     private readonly maxFiles = 16) {}
@@ -18,7 +19,13 @@ export class FileHistory<K extends object> {
     return run
   }
 
-  clear(file: K): void { this.histories.delete(file) }
+  clear(file: K): void {
+    const existing = this.histories.get(file)
+    if (existing) {
+      this.totalChars -= existing.chars
+      this.histories.delete(file)
+    }
+  }
 
   subscribe(listener: (file: K, text: string) => void): () => void {
     this.listeners.add(listener)
@@ -35,23 +42,35 @@ export class FileHistory<K extends object> {
     const previous = history?.undo.at(-1)
     const expected = history?.redo.at(-1)?.before ?? previous?.after
     if (!history || (expected !== undefined && expected !== before)) {
-      history = { undo: [], redo: [] }
+      if (history) this.totalChars -= history.chars
+      history = { undo: [], redo: [], chars: 0 }
+    } else {
+      for (const dropped of history.redo) {
+        const size = dropped.before.length + dropped.after.length
+        history.chars -= size
+        this.totalChars -= size
+      }
+      history.redo = []
     }
-    history.redo = []
+    const addedSize = before.length + after.length
     history.undo.push({ before, after })
-    let chars = history.undo.reduce((n, e) => n + e.before.length + e.after.length, 0)
-    while (history.undo.length > this.maxEntries || chars > this.maxChars) {
+    history.chars += addedSize
+    this.totalChars += addedSize
+
+    while (history.undo.length > this.maxEntries || history.chars > this.maxChars) {
       const entry = history.undo.shift()
       if (!entry) break
-      chars -= entry.before.length + entry.after.length
+      const size = entry.before.length + entry.after.length
+      history.chars -= size
+      this.totalChars -= size
     }
     this.histories.delete(file)
     this.histories.set(file, history)
-    const totalChars = (): number => [...this.histories.values()].reduce((sum, h) => sum +
-      [...h.undo, ...h.redo].reduce((n, e) => n + e.before.length + e.after.length, 0), 0)
-    while (this.histories.size > this.maxFiles || totalChars() > this.maxChars) {
+    while (this.histories.size > this.maxFiles || this.totalChars > this.maxChars) {
       const oldest = this.histories.keys().next().value
       if (oldest === undefined) break
+      const oldHistory = this.histories.get(oldest)
+      if (oldHistory) this.totalChars -= oldHistory.chars
       this.histories.delete(oldest)
     }
   }

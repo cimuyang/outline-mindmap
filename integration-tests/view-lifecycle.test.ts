@@ -4,7 +4,7 @@ import { StyleStore } from '../src/settings/StyleStore'
 import { normalizeSettings } from '../src/settings/SettingsTab'
 import { ViewPreferences } from '../src/settings/ViewPreferences'
 import { FileHistory } from '../src/doc/FileHistory'
-import { FakeElement, findByClass } from './fake-dom'
+import { findByClass } from './fake-dom'
 import { MarkdownView, TFile } from './obsidian-runtime'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })

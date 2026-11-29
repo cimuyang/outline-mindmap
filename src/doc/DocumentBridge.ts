@@ -32,11 +32,13 @@ export interface DocumentChange {
   selfOriginated: boolean
 }
 
-/** FNV-1a 32 位。只用来判断「是不是我刚写的那份内容」，不需要抗碰撞。 */
+/** FNV-1a 32-bit over LF-normalized text so Windows CRLF files match CM6 LF editor.getValue(). */
 function hashText(text: string): number {
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
+    const ch = text.charCodeAt(i)
+    if (ch === 13 && text.charCodeAt(i + 1) === 10) continue
+    h ^= ch
     h = Math.imul(h, 0x01000193)
   }
   return h >>> 0
@@ -169,7 +171,7 @@ export class DocumentBridge {
     if (editor) {
       this.history.clear(file)
       const current = splitLines(editor.getValue())
-      assertUnchanged(base, current, plan)
+      assertUnchanged(base, current)
       // 一个用户操作 = 一个事务，保证 Ctrl+Z 一次撤销（陷阱 15）
       const changes = planToChanges(current, plan, eol)
       const cm = cmOf(editor)
@@ -478,16 +480,6 @@ export class DocumentBridge {
     if (!this.canWrite(file)) throw new Error('导图已锁定，本次修改已取消')
   }
 
-  /**
-   * 这篇笔记开在哪个叶子里。
-   *
-   * 【不能靠 `view instanceof MarkdownView` 来找】：1.7.2 起 Obsidian 会把不可见的
-   * 叶子「延迟」掉，此时 `leaf.view` 是个占位而不是 MarkdownView，于是一篇明明开着的
-   * 笔记会被判成没开——跳转就为它另开一个标签页，看上去就是「点了没反应」。
-   * 按视图状态里的【路径】认，延迟与否都认得出来。
-   */
-
-
   // ── 读取与防抖（第 4.2 节）──────────────────────────────────
 
   private schedule(file: TFile): void {
@@ -536,19 +528,9 @@ function cmOf(editor: Editor): EditorView | null {
   return (editor as unknown as { cm?: EditorView }).cm ?? null
 }
 
-/** 核对被 plan 触及的每一行是否仍与生成 plan 时一致。 */
-function assertUnchanged(base: string[], current: string[], plan: EditPlan): void {
+/** Verify document lines match the snapshot before applying an EditPlan. */
+function assertUnchanged(base: string[], current: string[]): void {
   if (base.length !== current.length || base.some((line, i) => line !== current[i])) {
     throw new Error('笔记已在别处修改，请重试')
-  }
-  for (const e of plan) {
-    if (e.toLine > current.length) {
-      throw new Error('文件已在别处被修改（行数变少），本次操作已取消')
-    }
-    for (let i = e.fromLine; i < e.toLine; i++) {
-      if (base[i] !== current[i]) {
-        throw new Error(`文件已在别处被修改（第 ${i + 1} 行），本次操作已取消`)
-      }
-    }
   }
 }

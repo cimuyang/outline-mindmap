@@ -12,7 +12,8 @@
 
 import type { EditPlan, MindNode, MindTree, NodeKind, ParseOptions, TextEdit } from './types'
 import { isBlank, isHeadingLine, listBaseDepthOf } from './parser'
-import { serializeNode, listMarker, serializeSubtree } from './serializer'
+import { indentColumns, LEADING_WS_RE, listMarker, listPrefix } from './syntax'
+import { serializeNode, serializeSubtree } from './serializer'
 
 // ── 通用工具 ───────────────────────────────────────────────────
 
@@ -167,12 +168,12 @@ function baseDepthUnder(parent: MindNode | null): number {
 export function renameNode(tree: MindTree, id: string, newText: string): EditPlan {
   assertSingleLine(newText)
   const node = mustGet(tree, id)
-  const orderedPrefix = node.kind === 'list' ? /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(tree.lines[node.titleLine] ?? '')?.[0] : undefined
+  const orderedPrefix = node.kind === 'list' ? listPrefix(tree.lines[node.titleLine]) : ''
   return [
     {
       fromLine: node.titleLine,
       toLine: node.titleLine + 1,
-      lines: [orderedPrefix === undefined
+      lines: [orderedPrefix === ''
         ? serializeNode(newText, node.depth, node.kind, listBaseDepthOf(node))
         : orderedPrefix + newText],
     },
@@ -191,11 +192,10 @@ export function renameNode(tree: MindTree, id: string, newText: string): EditPla
 function listInsertionEnd(tree: MindTree, node: MindNode): number {
   let last = node
   while (last.children.length) last = last.children[last.children.length - 1]!
-  const prefix = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(tree.lines[last.titleLine] ?? '')?.[0] ?? ''
-  const column = prefix.replace(/\t/g, '    ').length
+  const column = indentColumns(listPrefix(tree.lines[last.titleLine]))
   for (let line = last.titleLine + 1; line < node.blockEnd; line++) {
     const text = tree.lines[line] ?? ''
-    if (text.trim() && (/^[ \t]*/.exec(text)?.[0] ?? '').replace(/\t/g, '    ').length < column) return line
+    if (text.trim() && indentColumns(LEADING_WS_RE.exec(text)?.[0] ?? '') < column) return line
   }
   return node.blockEnd
 }
@@ -212,8 +212,8 @@ export function insertSibling(
   const ref = mustGet(tree, refId)
   const kind = forcedKind(ref.depth, ref.parent, ref.kind)
   const source = tree.lines[ref.titleLine] ?? ''
-  const orderedPrefix = kind === 'list' && options.orderedListNodes ? /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(source)?.[0] : undefined
-  const line = orderedPrefix === undefined
+  const orderedPrefix = kind === 'list' && options.orderedListNodes ? listPrefix(source) : ''
+  const line = orderedPrefix === ''
     ? serializeNode(text, ref.depth, kind, listBaseDepthOf(ref))
     : orderedPrefix + text
   const insertAt = ref.kind === 'list' && options.orderedListNodes ? listInsertionEnd(tree, ref) : ref.blockEnd
@@ -251,10 +251,10 @@ export function insertChild(
   const sample = tree.lines[(firstList ?? lastChild ?? parent).titleLine]
   const inherited = listMarker(sample)
   const fallback = (lastChild ?? parent).kind === 'list' ? inherited : options.deepListMarker ?? inherited
-  const listPrefix = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(tree.lines[parent.titleLine] ?? '')?.[0]
-  const indent = firstList ? /^[ \t]*/.exec(sample ?? '')?.[0] ?? '' : undefined
-  const line = kind === 'list' && (indent !== undefined || (options.orderedListNodes && listPrefix))
-    ? (indent ?? listPrefix!.replace(/[^\t]/g, ' ')) + (marker ?? fallback) + ' ' + text
+  const rawListPrefix = listPrefix(tree.lines[parent.titleLine])
+  const indent = firstList ? LEADING_WS_RE.exec(sample ?? '')?.[0] ?? '' : undefined
+  const line = kind === 'list' && (indent !== undefined || (options.orderedListNodes && rawListPrefix))
+    ? (indent ?? rawListPrefix.replace(/[^\t]/g, ' ')) + (marker ?? fallback) + ' ' + text
     : serializeNode(text, depth, kind, baseDepthUnder(parent), marker ?? fallback)
 
   const insertAt = marker
@@ -274,11 +274,17 @@ export function insertChild(
   ]
 }
 
-/** 新建自由根：追加到文件末尾，depth = 1，kind = heading。 */
-export function createRoot(tree: MindTree, text: string, options: ParseOptions): EditPlan {
+/** Append a heading of level 1..6 at the end of the document. */
+export function createHeading(
+  tree: MindTree,
+  text: string,
+  level: number,
+  options: ParseOptions,
+): EditPlan {
   assertSingleLine(text)
+  const depth = Math.min(6, Math.max(1, Math.round(level)))
   const insertAt = contentEnd(tree.lines)
-  const line = serializeNode(text, 1, 'heading', 1)
+  const line = serializeNode(text, depth, 'heading', 1)
   return [
     {
       fromLine: insertAt,
@@ -286,6 +292,11 @@ export function createRoot(tree: MindTree, text: string, options: ParseOptions):
       lines: withSeparators([line], tree.lines, insertAt, options),
     },
   ]
+}
+
+/** 新建自由根：追加到文件末尾，depth = 1，kind = heading。 */
+export function createRoot(tree: MindTree, text: string, options: ParseOptions): EditPlan {
+  return createHeading(tree, text, 1, options)
 }
 
 // ── A.7.5 删除 ─────────────────────────────────────────────────
@@ -508,7 +519,7 @@ export type EditIntent =
   | { type: 'rename'; id: string }
   | { type: 'sibling'; refId: string }
   | { type: 'child'; parentId: string | null; marker?: '1.' | '-' }
-  | { type: 'root' }
+  | { type: 'root'; level?: number }
 
 export interface EditOutcome {
   plan: EditPlan
@@ -567,12 +578,20 @@ export function planEdit(
         index: intent.marker ? 0 : parent.children.length,
       }
     }
-    case 'root':
-      return {
-        plan: createRoot(tree, text, options),
-        parentId: null,
-        index: tree.root.children.length,
+    case 'root': {
+      const level = Math.min(6, Math.max(1, Math.round(intent.level ?? 1)))
+      let parent = tree.root
+      while (parent.children.length > 0) {
+        const last = parent.children[parent.children.length - 1]!
+        if (last.depth >= level) break
+        parent = last
       }
+      return {
+        plan: createHeading(tree, text, level, options),
+        parentId: parent.depth > 0 ? parent.id : null,
+        index: parent.children.length,
+      }
+    }
   }
 }
 
