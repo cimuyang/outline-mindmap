@@ -1583,8 +1583,9 @@ export class MindmapView extends ItemView {
   // ── Context Menu & Actions ────────────────────────────────────
 
   private readonly onNodeMenu = (event: MouseEvent): void => {
-    if (this.session || !(event.target instanceof Element)) return
-    const id = event.target.closest<HTMLElement>('.om-node')?.dataset['nodeId']
+    const target = event.targetNode
+    if (this.session || !target?.instanceOf(Element)) return
+    const id = target.closest<HTMLElement>('.om-node')?.dataset['nodeId']
     if (id && this.tree && this.nodeById(id)) {
       if (!this.selection.has(id)) this.setSelection(id)
       else this.focusId = id

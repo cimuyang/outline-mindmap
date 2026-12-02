@@ -15,9 +15,6 @@ export interface FloatingTocHost {
 const EDITOR_DEBOUNCE_MS = 120
 const SAVE_DEBOUNCE_MS = 180
 
-const timerWin = (): Window =>
-  typeof window !== 'undefined' ? window : (globalThis as unknown as Window)
-
 /**
  * Plugin-wide lifecycle coordinator for per-MarkdownView FloatingTocWidget instances.
  * Guarantees zero DOM and zero listeners when disabled or unloaded.
@@ -51,8 +48,8 @@ export class FloatingTocManager {
         if (!this.host.settings.floatingToc.enabled || !info.file) return
         const path = info.file.path
         const prev = this.editorTimers.get(path)
-        if (prev !== undefined) timerWin().clearTimeout(prev)
-        const timer = timerWin().setTimeout(() => {
+        if (prev !== undefined) window.clearTimeout(prev)
+        const timer = window.setTimeout(() => {
           this.editorTimers.delete(path)
           const text = editor.getValue()
           for (const [view, widget] of this.widgets) {
@@ -157,7 +154,7 @@ export class FloatingTocManager {
     this.unsubscribeStyles?.()
     this.unsubscribeStyles = null
     if (this.saveTimer !== null) {
-      timerWin().clearTimeout(this.saveTimer)
+      window.clearTimeout(this.saveTimer)
       this.saveTimer = null
     }
     this.destroyAll()
@@ -165,7 +162,7 @@ export class FloatingTocManager {
   }
 
   private destroyAll(): void {
-    for (const timer of this.editorTimers.values()) timerWin().clearTimeout(timer)
+    for (const timer of this.editorTimers.values()) window.clearTimeout(timer)
     this.editorTimers.clear()
     for (const widget of this.widgets.values()) widget.destroy()
     this.widgets.clear()
@@ -195,13 +192,13 @@ export class FloatingTocManager {
     this.syncSettings()
     if (persistNow) {
       if (this.saveTimer !== null) {
-        timerWin().clearTimeout(this.saveTimer)
+        window.clearTimeout(this.saveTimer)
         this.saveTimer = null
       }
       void this.host.saveSettings()
     } else {
-      if (this.saveTimer !== null) timerWin().clearTimeout(this.saveTimer)
-      this.saveTimer = timerWin().setTimeout(() => {
+      if (this.saveTimer !== null) window.clearTimeout(this.saveTimer)
+      this.saveTimer = window.setTimeout(() => {
         this.saveTimer = null
         void this.host.saveSettings()
       }, SAVE_DEBOUNCE_MS)
@@ -215,7 +212,7 @@ export class FloatingTocManager {
     })
     this.syncSettings()
     if (this.saveTimer !== null) {
-      timerWin().clearTimeout(this.saveTimer)
+      window.clearTimeout(this.saveTimer)
       this.saveTimer = null
     }
     void this.host.saveSettings()

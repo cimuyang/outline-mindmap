@@ -38,8 +38,8 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
-function winOf(el: HTMLElement | null | undefined): Window {
-  return el?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : (globalThis as unknown as Window))
+function winOf(el: HTMLElement | null | undefined): Window | null {
+  return el?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null)
 }
 
 export function getScrollContainer(view: MarkdownView): HTMLElement | null {
@@ -268,8 +268,8 @@ export class NoteRevealer {
     this.clear()
   }
 
-  private scheduleFade(autoFadeMs: number | undefined, win: Window): void {
-    if (!autoFadeMs || autoFadeMs <= 0) return
+  private scheduleFade(autoFadeMs: number | undefined, win: Window | null): void {
+    if (!autoFadeMs || autoFadeMs <= 0 || !win) return
     this.fadeWin = win
     this.fadeTimer = win.setTimeout(() => {
       this.fadeTimer = null
@@ -293,7 +293,7 @@ export class NoteRevealer {
     line: number,
     block: ScrollLogicalPosition,
     autoFadeMs: number | undefined,
-    win: Window,
+    win: Window | null,
   ): void {
     const preview = view.previewMode
     const token = this.previewRevealToken
@@ -321,7 +321,7 @@ export class NoteRevealer {
       reveal()
     }
     const queueAttempt = (): void => {
-      if (token !== this.previewRevealToken || this.previewRevealFrame !== null) return
+      if (token !== this.previewRevealToken || this.previewRevealFrame !== null || !win) return
       this.previewRevealFrame = win.requestAnimationFrame(attempt)
     }
 
@@ -335,9 +335,11 @@ export class NoteRevealer {
       })
     }
     this.previewWin = win
-    this.previewRevealTimeout = win.setTimeout(() => {
-      if (token === this.previewRevealToken) this.cancelPendingPreviewReveal()
-    }, PREVIEW_REVEAL_TIMEOUT_MS)
+    if (win) {
+      this.previewRevealTimeout = win.setTimeout(() => {
+        if (token === this.previewRevealToken) this.cancelPendingPreviewReveal()
+      }, PREVIEW_REVEAL_TIMEOUT_MS)
+    }
 
     preview?.applyScroll?.(line)
     queueAttempt()

@@ -523,6 +523,7 @@ export class FloatingTocWidget {
         this.closeStylePopover()
       },
     })
+    this.panel.addClass('has-popover')
     const containerH = this.root.getBoundingClientRect?.().height || this.root.clientHeight || 0
     const popH = this.stylePopover.el.offsetHeight || 420
     const offset = computePopoverTopOffset(this.lockedPanelTop, popH, containerH)
@@ -533,6 +534,7 @@ export class FloatingTocWidget {
     if (!this.stylePopover) return
     this.stylePopover.destroy()
     this.stylePopover = null
+    this.panel.removeClass('has-popover')
     this.styleBtn.toggleClass('is-active', false)
     this.scheduleCollapseIfAllowed()
   }
@@ -1088,15 +1090,16 @@ export class FloatingTocWidget {
       railPosition++
     }
 
-    if (activeMarkIndex >= 0 && this.markElements.size > 0) {
+    const hasActive = activeMarkIndex >= 0 && this.markElements.size > 0
+    this.railSlider.toggleClass('is-visible', hasActive)
+    if (hasActive) {
       const count = this.markElements.size
       const pct = count === 1 ? 0 : (activeMarkIndex / count) * 100
       const heightPct = 100 / count
-      this.railSlider.style.opacity = '1'
-      this.railSlider.style.top = `${pct}%`
-      this.railSlider.style.height = `${Math.max(10, heightPct)}%`
-    } else {
-      this.railSlider.style.opacity = '0'
+      this.railSlider.setCssProps({
+        '--om-toc-slider-top': `${pct}%`,
+        '--om-toc-slider-height': `${Math.max(10, heightPct)}%`,
+      })
     }
 
     for (const [idx, row] of this.rowElements) {

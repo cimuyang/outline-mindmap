@@ -50,7 +50,7 @@ let ctx: CanvasRenderingContext2D | null = null
 
 function context(): CanvasRenderingContext2D | null {
   if (!ctx) {
-    ctx = (typeof document !== 'undefined' ? document.createElement('canvas') : createEl('canvas')).getContext('2d')
+    ctx = createEl('canvas').getContext('2d')
   }
   return ctx
 }
@@ -199,7 +199,7 @@ function explicitMathWidth(source: string, font: FontSpec): number {
     width += dimensionPx(match[3] as string, match[4] as string, font)
   }
   width += (source.match(/\\qquad\b/g)?.length ?? 0) * font.size * 2
-  width += (source.match(/(?<!q)\\quad\b/g)?.length ?? 0) * font.size
+  width += (source.match(/\\quad\b/g)?.length ?? 0) * font.size
   return Math.max(0, width)
 }
 

@@ -360,7 +360,7 @@ export class BodyCard extends Component {
     const generation = ++this.generation
     if (this.rendering) this.removeChild(this.rendering)
     this.rendering = this.addChild(new Component())
-    const target = this.preview.ownerDocument.createDocumentFragment().createDiv()
+    const target = createDiv()
     void MarkdownRenderer.render(this.app, this.value || t('body.empty'), target, this.path, this.rendering)
       .then(() => {
         if (!this.disposed && generation === this.generation) {
