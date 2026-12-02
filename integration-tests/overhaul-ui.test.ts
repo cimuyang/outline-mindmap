@@ -301,9 +301,10 @@ describe('StyleInspector Instant-Apply Mode A, native SVGs & non-empty Export ta
 })
 
 describe('MindmapSettingTab in-place visibility without scroll reset', () => {
-  it('toggles dependent settings via hidden attribute without emptying containerEl and reloads on strictLineBreak', () => {
+  it('dims inactive sub-settings in-place without hiding rows or emptying containerEl', () => {
     const settings = normalizeSettings(null)
     const reloadMindmaps = vi.fn()
+    const refreshFloatingToc = vi.fn()
     const saveSettings = vi.fn(async () => {})
     const tab = new MindmapSettingTab({} as App, {} as any, {
       fileHistory: {} as any,
@@ -312,6 +313,7 @@ describe('MindmapSettingTab in-place visibility without scroll reset', () => {
       preferences: {} as any,
       saveSettings,
       reloadMindmaps,
+      refreshFloatingToc,
       openAsNote: async () => {},
       openSearchResult: async () => {},
     })
@@ -319,23 +321,48 @@ describe('MindmapSettingTab in-place visibility without scroll reset', () => {
     const container = tab.containerEl as unknown as FakeElement
     const emptySpy = vi.spyOn(container, 'empty')
 
-    const subRows = findByClass(container, 'om-sub-setting')
-    expect(subRows).toHaveLength(2)
-    expect(subRows[0]!.hidden).toBe(true)
-    expect(subRows[1]!.hidden).toBe(true)
-
     const rowFor = (title: string) =>
       container.children.find(
         (c): c is FakeElement => c instanceof FakeElement && c.dataset['name'] === title,
       )! as FakeElement & { _toggle?: (v?: boolean) => void }
 
+    const subRows = findByClass(container, 'om-sub-setting')
+    expect(subRows.length).toBe(3)
+    expect(rowFor(t('settings.deepFormat')).hidden).toBe(false)
+    expect(rowFor(t('settings.deepFormat')).hasClass('is-dimmed')).toBe(true)
+    expect(rowFor(t('settings.bodyDefaultMode')).hidden).toBe(false)
+    expect(rowFor(t('settings.bodyDefaultMode')).hasClass('is-dimmed')).toBe(true)
+    expect(rowFor(t('settings.tocMinimal')).hidden).toBe(false)
+    expect(rowFor(t('settings.tocMinimal')).hasClass('is-dimmed')).toBe(false)
+
+    const defs = tab.getSettingDefinitions()
+    expect(defs.map(g => g.heading)).toEqual([
+      t('settings.structure'),
+      t('settings.openMode'),
+      t('settings.bodyGroup'),
+      t('settings.tocGroup'),
+      t('settings.interaction'),
+    ])
+    expect(defs[3]!.items).toHaveLength(2)
+
+    rowFor(t('settings.tocEnabled'))._toggle?.(false)
+    expect(refreshFloatingToc).toHaveBeenCalledTimes(1)
+    expect(rowFor(t('settings.tocMinimal')).hasClass('is-dimmed')).toBe(true)
+    rowFor(t('settings.tocEnabled'))._toggle?.(true)
+    expect(refreshFloatingToc).toHaveBeenCalledTimes(2)
+    expect(rowFor(t('settings.tocMinimal')).hasClass('is-dimmed')).toBe(false)
+
+    rowFor(t('settings.tocMinimal'))._toggle?.(true)
+    expect(settings.floatingToc.minimalMode).toBe(true)
+    expect(refreshFloatingToc).toHaveBeenCalledTimes(3)
+
     rowFor(t('settings.listNodes'))._toggle?.(true)
-    expect(subRows[0]!.hidden).toBe(true)
+    expect(rowFor(t('settings.deepFormat')).hasClass('is-dimmed')).toBe(true)
     rowFor(t('settings.orderedListNodes'))._toggle?.(true)
-    expect(subRows[0]!.hidden).toBe(false)
+    expect(rowFor(t('settings.deepFormat')).hasClass('is-dimmed')).toBe(false)
 
     rowFor(t('settings.nodeBody'))._toggle?.(true)
-    expect(subRows[1]!.hidden).toBe(false)
+    expect(rowFor(t('settings.bodyDefaultMode')).hasClass('is-dimmed')).toBe(false)
 
     rowFor(t('settings.strictLineBreak'))._toggle?.(true)
     expect(reloadMindmaps).toHaveBeenCalledTimes(4)

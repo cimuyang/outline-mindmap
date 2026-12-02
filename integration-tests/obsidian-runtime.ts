@@ -119,15 +119,16 @@ export class Setting {
 }
 export class Menu {
   static last: Menu | null = null
-  items: Array<{ title?: string; [k: string]: any }> = []
+  items: Array<{ title?: string; _click?: () => void; [k: string]: any }> = []
+  private hideCbs: Array<() => void> = []
   constructor() { Menu.last = this }
   addItem(cb: (item: any) => void): this {
-    const item: { title?: string; [k: string]: any } = {
+    const item: { title?: string; _click?: () => void; [k: string]: any } = {
       setTitle: (title: string) => { item.title = title; return item },
       setIcon: () => item,
       setDisabled: () => item,
       setChecked: () => item,
-      onClick: () => item,
+      onClick: (fn: () => void) => { item._click = fn; return item },
       setSubmenu: () => new Menu(),
     }
     cb(item)
@@ -135,6 +136,8 @@ export class Menu {
     return this
   }
   addSeparator(): this { return this }
+  onHide(cb: () => void): this { this.hideCbs.push(cb); return this }
+  hide(): void { for (const cb of [...this.hideCbs]) cb() }
   showAtPosition(): this { return this }
   showAtMouseEvent(): this { return this }
 }

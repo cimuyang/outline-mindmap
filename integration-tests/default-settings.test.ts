@@ -11,11 +11,34 @@ describe('new defaults without migrating user choices', () => {
       listNodes: false,
       followCursor: true,
       showZoomIndicator: true,
+      floatingToc: {
+        enabled: true,
+        style: 'clean',
+        position: 'right',
+        trigger: 'hover',
+        showDepthSlider: true,
+        minimalMode: false,
+        defaultExpandLevel: 0,
+      },
     })
     expect(settings.styles.defaults).toMatchObject({ branch: 'elbow', scheme: 'blue', colorByLevel: false })
-    const partial = normalizeSettings({ listNodes: true, followCursor: false, styles: { defaults: { scheme: 'warm' } } })
+    const partial = normalizeSettings({
+      listNodes: true,
+      followCursor: false,
+      floatingToc: { enabled: false, style: 'minimal', position: 'left', showDepthSlider: false, minimalMode: true, defaultExpandLevel: 2 },
+      styles: { defaults: { scheme: 'warm' } },
+    })
     expect(partial.listNodes).toBe(true)
     expect(partial.followCursor).toBe(false)
+    expect(partial.floatingToc).toMatchObject({
+      enabled: false,
+      style: 'rail',
+      position: 'left',
+      trigger: 'hover',
+      showDepthSlider: false,
+      minimalMode: true,
+      defaultExpandLevel: 2,
+    })
     expect(partial.styles.defaults).toMatchObject({ branch: 'elbow', scheme: 'warm' })
   })
   it('preserves every explicit old setting and per-note style on upgrade', () => {
