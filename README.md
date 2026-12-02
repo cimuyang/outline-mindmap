@@ -15,35 +15,38 @@
 <br>
 
 No proprietary syntax. No hidden markers cluttering your files.  
-**Edit the map, edit the note**—rearrange a branch and its paragraphs travel with it. Open a **body card** right beside any heading to write in flow without ever losing sight of the whole. Clean, understated, and instant—your notes stay pure Markdown from start to finish.
+**Edit the map, edit the note**—rearrange a branch and its paragraphs travel with it. Open a **body card** right beside any heading to write in flow without losing sight of the big picture. Clean, understated, and instant—your notes stay pure Markdown from start to finish.
 
 ---
 
 ## Highlights
 
 - **Pure Markdown, zero pollution**  
-  No YAML injection, no custom properties, no hidden comments. Every style, viewport, and view preference lives cleanly inside the plugin’s own data folder—your `.md` files remain untouched and portable anywhere.
+  No YAML injection, no custom properties, no hidden comments. Every style, viewport, and view preference lives inside the plugin’s own data folder—your `.md` files remain untouched and portable anywhere.
 
-- **Real-time two-way sync with surgical writes**  
-  Your note and mind map share a single source of truth. Rename a heading and the node updates; drag a branch and every subheading and paragraph moves with it. Each edit patches only the affected lines, leaving the rest byte-for-byte intact with single-step undo.
+- **Bidirectional sync & cursor following**  
+  Your note and mind map share a single source of truth. Click any node to scroll and highlight its heading in the note; move your cursor in the editor—or scroll in Reading view—and **Follow note cursor in mindmap** smoothly brings the active branch into view while preserving your current zoom level. Each edit patches only the affected lines with atomic undo.
 
-- **Body cards—write deeply without leaving the big picture**  
-  Open any section’s Markdown body right beside its node, with live preview toggle, auto-save on pause, and conflict-safe local draft recovery. **Keep multiple cards open** to compare passages side by side, or **dock a panel** that follows whichever node you select.
+- **Floating Table of Contents (`Floating TOC`)**  
+  A sleek, in-place blooming edge rail alongside both Editing and Reading views with live progress tracking and a one-click `↩` jump-back anchor. Includes 4 curated styles (**Clean / Rail / Editorial / Mindmap**, with live mirroring of your note’s mindmap scheme and custom H1–H6 level colors), an in-panel live customizer, a cross-note depth slider, keyboard search (`↑` / `↓` / `Enter`), right-click **Focus this branch in mindmap**, and a **Minimalist directory mode** showing only a pure heading list.
 
-- **Click to locate, swap views in place**  
-  Click any node in the sidebar to scroll and highlight its heading in the visible note. Switch a tab directly between **Open as mindmap** and **Open as note** without spawning extra tabs, with optional per-note memory.
+- **Decorative Note Root (`Level 0`)**  
+  Optionally display the note title as a clean unifying root node (**Show note name as root node**) that gathers all top-level headings without modifying your Markdown file.
 
-- **Fluid keyboard control & graceful motion**  
-  Add siblings with `Enter`, children with `Tab`, navigate naturally with direction-aware arrow keys, move branches with assignable hotkeys, and copy full branches across notes with automatic internal-link rebasing—all accompanied by restrained, synchronized layout motion.
+- **Spotlight search & branch focus**  
+  Press `Mod + F` (or click the search button) to search headings, list items, and collapsed branches right on the canvas. Use **Focus selected branch** to hoist any subtree with Finder-style breadcrumbs, and press `Esc` to return smoothly.
 
-- **Tailored appearance, live preview & crisp export**  
-  3 layout directions, 4 node shapes (including frameless **Text only**), 3 connector styles, level-based and custom palettes, plus per-level **H1–H6** heading sizes. Apply per note or globally with live preview, and export to **PNG, SVG, or PDF**.
+- **Refined Body Cards**  
+  A crisp monochrome document button is integrated cleanly into each node (subtle and permanent when body text exists; gently fading in on hover or selection when empty). Choose **Floating card** or **Docked panel** as the default opening mode, keep multiple cards open to compare sections, or dock a panel that follows your selection.
 
-- **Deep lists & rich inline Markdown**  
-  Build maps from `#`–`######` headings and optionally enable bulleted or numbered list nodes independently. Node labels natively render bold, italic, strikethrough, inline code, default and six-color highlights, readable link labels, and `$...$` inline math.
+- **Instant-apply Appearance Inspector & crisp export**  
+  Non-blocking floating inspector (and a compact, draggable bottom sheet on narrow sidebars) with live visual previews for 3 layout directions, 4 node shapes (including frameless **Text**), 3 connector styles, 4 color palettes, level-based and custom colors, spacing presets (**Compact** / **Comfortable** / **Spacious**), and **H1–H6** size presets (**Refined** / **Standard** / **Presentation**). Every tweak applies immediately with one-click **Undo changes** and **Reset defaults**, plus **PNG, SVG, or PDF** export.
+
+- **Minimal unified HUD & collapsed counters**  
+  Streamlined 5-action top toolbar that adapts cleanly beside focus breadcrumbs and in-canvas search without overlapping on narrow panes, plus a toggleable corner zoom readout (`- 100% +`). Collapsed branches show descendant count badges (`99+` cap), and dragging near viewport edges auto-pans smoothly.
 
 - **Built for 1,000-node outlines, desktop & mobile**  
-  Engineered with offscreen text measurement, recycled node DOM, and a single merged SVG connector path. Full touch support with two-finger pan and pinch-to-zoom, plus automatic read-only locking when a note is in Reading view.
+  Powered by offscreen text measurement, DOM node pooling, CSS-masked buttons (zero extra SVG bloat), single-path SVG connectors, and adaptive viewport culling above 400 visible nodes. Full touch support with two-finger pan and pinch-to-zoom, plus automatic read-only locking when a note is in Reading view.
 
 <details>
 <summary>View interface & feature overview screenshot</summary>
@@ -51,7 +54,7 @@ No proprietary syntax. No hidden markers cluttering your files.
 
 ![Outline Mindmap interface and feature overview](demo1.png)
 
-*Note: The overview image and demo above were captured on an earlier release; newer additions such as Body cards, Text-only nodes, per-level H1–H6 sizing, export, and branch movement commands are documented below.*
+*Note: The overview image and demo above were captured on an earlier release; v1.3.13 adds the Floating Table of Contents (in-place blooming rail, 4 presets, live mindmap color sync, level slider, and Minimalist directory mode), building on v1.3.12’s cursor following, Level-0 Note Root, Spotlight search, Focus Mode, and instant-apply inspector.*
 
 </details>
 
@@ -62,19 +65,19 @@ No proprietary syntax. No hidden markers cluttering your files.
 Once the plugin is enabled, get into flow in under a minute:
 
 1. **Open a map**  
-   With any note containing headings open, click the mind map icon in the left ribbon—or press `Ctrl/⌘ + P` and run **Open mindmap in sidebar**—to view note and map side by side. Run **Open mindmap** to open a full canvas tab in the main workspace.
+   Open any note with headings and click the mind map icon in the left ribbon—or press `Ctrl/⌘ + P` and run **Open mindmap in sidebar**—to view note and map side by side. Run **Open mindmap** to open a full canvas tab in the main workspace.
 
-2. **Locate and rearrange**  
-   Click any sidebar node to scroll and highlight its heading in the note. Drag a node onto another’s top or bottom edge to place it before or after, onto the center to make it a child, or onto empty space to create a new root—its body paragraphs follow automatically.
+2. **Stay effortlessly in sync (plus Floating TOC)**  
+   As you type or move your cursor in the note, the sidebar map centers the active branch while keeping your zoom untouched. Hover the subtle edge rail beside any note to bloom the Floating TOC right under your cursor—click to jump, hit `↩` to return, open its palette icon to style live, or right-click a heading to focus that branch in the mindmap. Conversely, click any map node to jump to the note, or drag branches to reorganize paragraphs automatically.
 
 3. **Outline without touching the mouse**  
-   Select a node and press `Enter` for a sibling, `Tab` for a child, `F2` (or double-click) to rename, `Shift + Enter` to finish editing, or `Esc` to cancel cleanly. Press `Ctrl/⌘ + Z` anytime for single-step undo.
+   Select a node and press `Enter` for a sibling, `Tab` for a child, `F2` (or double-click) to rename, `Shift + Enter` to finish editing, or `Esc` to cancel cleanly. Press `Ctrl/⌘ + F` to jump to any node, and `Ctrl/⌘ + Z` anytime for single-step undo.
 
 4. **Write right inside Body cards**  
-   Enable **Body cards → Node body** in plugin settings. Click the document icon beside any node to read or write that section in Markdown. Use the card’s **⋯** menu to **Keep card open** for side-by-side comparison, or **Dock panel** for a fixed writing surface.
+   Enable **Body cards → Enable node body cards** in settings. Click the document icon inside any node (hover or select an empty node to reveal it) to read or edit that section in Markdown. Choose **Keep card open** or **Dock panel** from the card’s **⋯** menu.
 
-5. **Swap views & customize**  
-   Choose **Open as mindmap** from a note’s **⋯** menu to turn the current tab into a map, and **Open as note** to switch back. Use the top-left toolbar to fit, zoom, filter by `H1–H6`, toggle read-only lock, or open the palette modal to style and export.
+5. **Style & export in place**  
+   Right-click empty canvas space to create any heading level (`H1–H6`), fit, fold, or open **Appearance & export** (also on the top-left toolbar). Tweak shapes, presets, and colors with instant live updates, or switch to the **Export** tab for PNG, SVG, or PDF.
 
 ---
 
@@ -83,17 +86,17 @@ Once the plugin is enabled, get into flow in under a minute:
 - **Long-form writing & research drafts**  
   Keep your note beside the map—or work in a map tab with a docked body panel. Sketch the argument visually, drag sections until the narrative flows, and let every paragraph follow cleanly without manual cut-and-paste.
 
-- **Comparing passages while revising**  
-  Open two or three body cards on the canvas and mark them **Keep card open**. Cross-check claims, transitions, and phrasing right next to your outline instead of scrolling back and forth through thousands of words.
+- **Deep writing inside huge outlines**  
+  Focus on a single chapter with **Focus selected branch** so distractions fade away, navigate cleanly via the top breadcrumb trail, and keep two or three **retained body cards** open side by side to cross-check passages.
 
 - **Book notes & structured study**  
-  Enable list nodes and **Color by level** to see an entire book or course at a glance—complete with highlights and `$...$` formulas. Click any concept to jump straight to the exact excerpt in your note.
+  Enable list nodes and **Color by level** to see an entire book or course at a glance—complete with highlights and `$...$` formulas. Move your cursor through reading notes and watch the map follow automatically.
 
-- **Reviews, walkthroughs & sharing**  
-  Emphasize hierarchy with per-level **H1–H6** heading sizes and clean **Text only** or **Elbow** layouts. Collapse down to H2 during a walkthrough, then export a high-resolution transparent PNG, scalable SVG, or fitted PDF in one click.
+- **Presentations, reviews & sharing**  
+  Pick **Presentation** or **Refined** H1–H6 presets, filter visibility down to H2 or H3 from the toolbar fold dropdown, and export a high-resolution transparent PNG, vector SVG, or fitted PDF in one click.
 
 - **Frictionless brainstorming & cross-note reuse**  
-  Double-click empty canvas space on a blank note and branch rapidly with `Enter` and `Tab`. Copy or cut whole branches (`Ctrl/⌘ + C/V`) into another note—internal Obsidian links rebase automatically, and the result is already standard Markdown.
+  Right-click empty canvas space to spawn any heading level (`H1–H6`), or double-click to start quickly and branch with `Enter` and `Tab`. Copy or cut whole branches (`Ctrl/⌘ + C/V`) into another note—internal Obsidian links rebase automatically.
 
 ---
 
@@ -105,49 +108,62 @@ Once the plugin is enabled, get into flow in under a minute:
 
 | Goal | How |
 | --- | --- |
-| **Read & edit side by side** | Click the left ribbon icon or run **Open mindmap in sidebar**. Clicking a node scrolls and highlights the matching heading in any visible note without stealing keyboard focus. |
-| **Main-workspace canvas** | Run **Open mindmap** from the command palette. Configure main-area behavior (**Follow current note**, **Keep current note**, or **One map per note**) independently from the sidebar under **Opening and following**. |
+| **Read & edit side by side** | Click the left ribbon icon or run **Open mindmap in sidebar**. Clicking a node scrolls and highlights its heading in any visible note; moving the editor cursor centers the active branch while preserving your current zoom level. |
+| **Main-workspace canvas** | Run **Open mindmap**. Configure **Main-area map** (**Follow current note**, **Keep current note**, or **One map per note**) independently from **Sidebar map** under **Views & following**. |
 | **Swap note ⇄ map in place** | Choose **Open as mindmap** from the note’s **⋯** menu, file explorer context menu, or tab menu; choose **Open as note** in the map’s **⋯** menu to return (restoring Reading/Editing view). Per-note memory is enabled by default. |
-| **Heading range & toolbar** | Use the toolbar to fit, zoom, and expand/collapse. The dropdown beside expand/collapse (or command palette) filters the map to `H1–H6` and remembers your range per note. |
-| **Read-only lock** | Click the toolbar lock to prevent accidental edits (remembered per note). A note in Reading view automatically locks map edits while preserving pan, zoom, folding, and click-to-jump. |
-| **Obsidian search integration** | Opening a remembered mindmap note from Obsidian search expands and highlights matching branches. Body-text matches show an excerpt bar with a temporary **View in note** shortcut. |
+| **In-canvas Search (`Mod + F`)** | Click the toolbar search icon or press `Mod + F` to filter and highlight matching nodes (automatically expanding collapsed branches) and step cleanly with `Enter` / `Shift + Enter`. |
+| **Subtree Focus Mode** | Right-click a node → **Focus this branch** (or run **Focus selected branch**) to hoist just that branch. Jump to any ancestor via the top capsule breadcrumbs or press `Esc` to exit. |
+| **Obsidian search integration** | Opening a remembered mindmap note from global Obsidian search expands and highlights matches; body-text matches show an excerpt bar with a **View in note** button. |
 
-### Canvas, Keyboard & Mouse Editing
+### Canvas, Keyboard & Context Menus
 
 | Action | How |
 | --- | --- |
-| **Pan & zoom** | Drag empty canvas or scroll to pan; `Mod + Wheel` zooms at the cursor. On touch screens, use two fingers to pan and pinch-zoom. Zoom and viewport position are remembered per note. |
-| **Arrow navigation** | `↑` / `↓` move between siblings; `←` / `→` adapt to each branch’s growth direction to step into children or collapse/return to the parent. |
-| **Create nodes** | `Enter` adds a sibling; `Tab` adds a child; double-click empty canvas space to start a new root. While typing a title, `Enter` / `Tab` commits and immediately starts the next sibling/child; `Shift + Enter` commits and stops. |
-| **Rename & cancel** | Double-click a node or press `F2` to edit its raw Markdown title. Press `Esc` during renaming or dragging to cancel without writing a single byte. |
-| **Drag to reorganize** | Drop on a node’s top/bottom edge to insert before/after, center to nest as a child, or empty space to make a root. Crossing level 6 converts seamlessly between headings and lists while moving body text along. |
-| **Keyboard branch movement** | Open **Settings → Interaction → Branch movement hotkeys → Configure** to bind **Move branch · Up / Down / Promote / Demote** to your preferred keys. |
-| **Multi-select, clipboard & menu** | `Mod + Click` selects multiple nodes. `Mod + C` / `Mod + X` copies or cuts complete Markdown branches (including body and folded descendants); `Mod + V` pastes as child, `Mod + Shift + V` as sibling (internal links rebase automatically across notes). Right-click a node for Body, Copy/Cut/Paste, Edit title, Copy title, Add ordered/unordered list child, and Delete. |
-| **Delete & atomic undo** | `Delete` / `Backspace` removes selected branch(es) and body text. `Mod + Z` undoes and `Mod + Shift + Z` (or `Mod + Y`) redoes—even inside standalone map-only tabs. |
+| **Pan & zoom** | Drag empty space or scroll to pan; `Mod + Wheel` zooms at the cursor. Two-finger pan and pinch-zoom on touch screens. Wide panes also show a subtle `- 100% +` corner indicator (click `%` to reset to `100%`; toggleable in settings). |
+| **Arrow navigation** | `↑` / `↓` move between siblings; `←` / `→` adapt to each branch’s growth direction to step into children or collapse/return to parent. |
+| **Create nodes** | `Enter` adds a sibling; `Tab` adds a child; double-click empty canvas space for a new H1 root, or right-click empty canvas → **New heading by level (`H1–H6`)**. |
+| **Rename & cancel** | Double-click a node or press `F2` to edit its raw Markdown title. `Enter` / `Tab` while typing commits and creates the next node; `Shift + Enter` finishes; `Esc` cancels cleanly. |
+| **Drag with auto-pan** | Drop onto top/bottom edges to reorder, center to nest as child, or empty canvas to make a root (edge dragging smoothly auto-pans large maps). Crossing level 6 converts seamlessly between headings and lists. |
+| **Collapsed badges** | Collapsed parent nodes display a descendant count badge (`1`–`99+`) directly on the toggle pill so large folded branches remain informative at a glance. |
+| **Clipboard & menus** | `Mod + Click` selects multiple nodes. `Mod + C` / `Mod + X` copies or cuts complete Markdown branches; `Mod + V` pastes as child, `Mod + Shift + V` as sibling (auto-rebasing internal links). Context menus adapt cleanly for blank canvas, Level-0 root, single nodes, and multi-select. |
+| **Read-only lock & atomic undo** | Click the toolbar lock to lock per note (Reading view auto-locks map edits while preserving navigation). `Mod + Z` / `Mod + Shift + Z` (`Mod + Y`) provide single-step undo/redo even in standalone map tabs. |
+
+### Floating Table of Contents
+
+- **In-place blooming & dual-mode tracking**: Works seamlessly in both Editing (Source / Live Preview) and Reading views, tracking the active heading, ancestor chain, and reading progress line. Hovering or clicking the edge rail blooms the card right under your pointer and locks its top anchor for the open session—so dragging the level slider or filtering headings never causes vertical jumps or flicker. Click `↩` after any jump to return to your prior scroll spot.
+- **Four curated styles & live customizer**: Click the palette icon inside the TOC header to customize appearance and behavior live:
+  - **Clean** *(default)* — crisp floating card with restrained accent active state and hover-revealed chevrons;
+  - **Rail** — translucent frosted edge card with a continuous vertical axis line and sharp accent bar indicator;
+  - **Editorial** — warm paper tint paired with serif typography and H1 section dividers;
+  - **Mindmap** — mirrors the active note’s `StyleStore` palette (both color schemes and custom H1–H6 **Color by level** colors) in real time.
+  - **Live controls**: Side (**Left / Right**), trigger (**Hover / Click / Pinned**), heading depth (**H2–H6**), density, panel width, minimum heading threshold, level slider visibility, title wrapping, progress bar, and H1–H6 tags.
+- **Cross-note level slider & keyboard search**: Drag the header level slider to fold or unfold heading levels across notes (remembered globally while adapting cleanly to shallower notes). Click the search icon (or run **Search in floating table of contents**) and use `↑` / `↓` + `Enter` to jump without leaving the keyboard.
+- **Context menu & Minimalist directory mode**: Right-click any item to **Focus this branch in mindmap**, **Open mindmap in sidebar**, copy wikilinks/titles, or fold/unfold sections (in-TOC menu actions keep the card open for continuous work). Turn on **Floating table of contents → Minimalist directory mode** in settings to hide header controls, progress, and slider for a distraction-free heading list (while keeping **Appearance & layout** and **Return to previous position** accessible from the item context menu).
+- **Commands**: Assign hotkeys to **Toggle floating table of contents**, **Pin or unpin floating table of contents**, and **Search in floating table of contents**.
 
 ### Body Cards
 
-- **Enable & open**: Turn on **Body cards → Node body** in settings. Nodes with existing body text show a document icon (others reveal it on hover or selection); click it, right-click → **Body**, or run **Show or edit body**.
-- **Safe, effortless editing**: Switch between Markdown editing and rendered reading preview from the card header. Changes auto-save after pausing or on blur, or save immediately with `Mod + S` (`Esc` flushes and closes). If the source file changes externally and conflicts, the card alerts you and preserves your draft locally.
-- **Floating & docked layouts**: Drag a floating card by its header and resize from any edge or corner. From the card’s **⋯** menu, choose **Keep card open** to compare multiple sections at once, or **Dock panel** for a fixed writing area that follows your selected node (automatically docking to the bottom in narrow panes).
+- **Enable & open**: Turn on **Body cards → Enable node body cards** in settings. Nodes with existing body text display a quiet monochrome document button (`opacity` increases on hover/selection); empty nodes reveal the button gently on hover or selection. Click it, right-click → **Show or edit body**, or run the command.
+- **Configurable default mode**: Choose whether cards open as a **Floating card** or **Docked panel** by default under **Body cards → Default opening mode**.
+- **Safe editing & multi-card comparison**: Toggle between Markdown editing and live rendered preview. Pause or blur auto-saves cleanly (`Mod + S` saves now, `Esc` flushes and closes); external conflicts preserve local drafts safely. Use **Keep card open** for side-by-side comparison, or **Dock panel** for a selection-following side/bottom editor.
 
 ### Markdown Parsing & Inline Rendering
 
-- **Structure**: Parses `#` through `######` headings by default (ignoring YAML frontmatter and `#` inside fenced code blocks). Enable **Show list items as nodes** (`-`, `*`, `+`) and **Show ordered lists as nodes** (`1.`, `1)`) independently under **Nodes and editing**, and choose your **Deep node format** for level 7 and deeper.
+- **Structure**: Parses `#` through `######` headings by default (ignoring YAML frontmatter and `#` inside fenced code blocks). Toggle **Show unordered list items as nodes** (`-`, `*`, `+`), **Show ordered list items as nodes** (`1.`, `1)`), and **Default format at level 7+** independently under **Outline structure**.
 - **Inline syntax**: Renders **bold**, *italic*, ***bold italic***, ~~strikethrough~~, `` `inline code` ``, `<sup>`/`<sub>`, readable labels for `[[wiki|alias]]` and `[text](url)` links, and `$...$` MathJax inline formulas.
-- **Default & six-color highlights**: Supports standard `==highlight==` plus six theme-matched color highlights:
+- **Default & six-color highlights**: Supports standard `==highlight==` plus six theme-matched color highlights:  
   `==🔴Red==` · `==🟠Orange==` · `==🟡Yellow==` · `==🟢Green==` · `==🔵Blue==` · `==🟣Purple==`
 
 ### Appearance & Export
 
-- **Appearance** (Toolbar palette → **Appearance**)  
-  Every control updates the canvas live without saving until you click **Apply**:
-  - **Structure**: Layout direction (**Branches right**, **Branches left**, **Both sides**), node shape (**Rounded rectangle**, **Pill**, **Underline**, **Text only**), and connector style (**Straight**, **Curve**, **Elbow**).
-  - **Color**: Schemes (**Follow theme**, **Blue**, **Green**, **Warm**), **Color by level**, and **Custom colors** (canvas background, connectors, and Levels 1–6).
-  - **Typography & spacing**: Toggle **Size headings by level** and expand **Customize heading sizes** to fine-tune `H1–H6` (75%–200% with live pixel readout); adjust base font size and horizontal/vertical spacing under **Details**.
-  - **Scope**: Apply to **This note**, **Global**, or revert with **Use global appearance**. Per-note styles migrate automatically on rename and clean up on delete.
+- **Instant-Apply Appearance Inspector** (Toolbar palette → **Appearance**)  
+  Updates apply live to the canvas and persist seamlessly, with **Undo changes** to revert the current editing session or **Reset defaults** anytime:
+  - **Structure & connectors**: Visual cards for direction (**Branches right**, **Branches left**, **Both sides**), node shape (**Rounded**, **Pill**, **Underline**, **Text**), and connectors (**Elbow**, **Curve**, **Straight**).
+  - **Colors**: Four vivid preview scheme cards (**Follow theme**, **Blue**, **Green**, **Warm**), **Color by level**, and expandable **Custom colors** (canvas background, connectors, Levels 1–6).
+  - **Typography & density**: **Compact / Comfortable / Spacious** spacing presets (plus fine-grained horizontal/vertical spacing), base font scale, and **Size headings by level** with **Refined / Standard / Presentation** presets and H1–H6 sliders (75%–200%).
+  - **Scope & narrow panes**: Switch between **This note** and **Global** (or **Use global** to clear overrides). On narrow sidebars (`≤ 650px`), the inspector docks as a compact, draggable bottom sheet (double-tap the top grabber to toggle height).
 - **Export** (Toolbar palette → **Export**)  
-  Choose **Current branches** or **Expand all**, pick **Map background**, **White**, or **Transparent background**, fine-tune quality (**Standard** / **High**), padding (**Compact** / **Standard** / **Spacious**), and PDF page (**Fit map** / **A4 landscape** / **A4 portrait**) under **More options**, and export to **PNG, SVG, or PDF**.
+  Choose **Current branches** or **Expand all**, select **Map background**, **White**, or **Transparent**, configure quality, padding, and PDF page layout (**Fit map**, **A4 landscape**, **A4 portrait**), and export crisp **PNG, SVG, or PDF** files.
 
 <details>
 <summary>All settings & diagnostic commands</summary>
@@ -155,17 +171,23 @@ Once the plugin is enabled, get into flow in under a minute:
 
 | Section | Setting | Description & default |
 | --- | --- | --- |
-| **Body cards** | Node body | Off by default. Enables body icons and inline body cards on nodes. |
-| **Opening and following** | Main-area map | Defaults to **Keep current note**; also supports **Follow current note** and **One map per note**. |
-| **Opening and following** | Keep the sidebar map on one note | Defaults to **Follow current note**; switch to **Keep current note** to pin the sidebar map. |
-| **Opening and following** | Remember how each note opens | On by default. Remembers notes switched via **Open as mindmap** in `data.json` only. |
-| **Nodes and editing** | Strict line breaks | Off by default. Pads to 3 blank lines between adjacent headings when adding or moving nodes. |
-| **Nodes and editing** | Show list items as nodes | Off by default. Includes `-`, `*`, and `+` bulleted list items in the map. |
-| **Nodes and editing** | Show ordered lists as nodes | Off by default. Includes `1.`, `1)` numbered list items in the map. |
-| **Nodes and editing** | Deep node format | Defaults to **Bulleted list** (or **Numbered list**) for level 7 and deeper. |
-| **Interaction** | Branch movement hotkeys | Opens Obsidian’s Hotkeys filtered to the four branch movement commands. |
-| **Interaction** | Click to jump | On by default. Clicking a node scrolls and highlights its heading in any visible note. |
-| **Interaction** | Graceful animation | On by default. Animates nodes and connectors together; auto-disabled above 250 visible nodes or when system reduced motion is enabled. |
+| **Outline structure** | Show note name as root node | Off by default. Displays the note title as a decorative Level-0 root unifying top-level headings. |
+| **Outline structure** | Show unordered list items as nodes | Off by default. Parses `-`, `*`, and `+` bulleted list items into mindmap nodes. |
+| **Outline structure** | Show ordered list items as nodes | Off by default. Parses `1.`, `1)` numbered list items into mindmap nodes. |
+| **Outline structure** | Default format at level 7+ | Defaults to **Bulleted list** (or **Numbered list**) when both list modes are enabled; stays visible and softly dimmed when inactive. |
+| **Outline structure** | Blank lines between headings | Off by default. Keeps 3 blank lines between adjacent headings when adding or moving nodes. |
+| **Views & following** | Main-area map | Defaults to **Keep current note**; also supports **Follow current note** and **One map per note**. |
+| **Views & following** | Sidebar map | Defaults to **Follow current note**; switch to **Keep current note** to pin the sidebar view. |
+| **Views & following** | Remember "Open as mindmap" | On by default. Stores per-note view preferences in plugin `data.json` only. |
+| **Body cards** | Enable node body cards | Off by default. Reveals clean document buttons and interactive Markdown body cards on nodes. |
+| **Body cards** | Default opening mode | Always visible (softly dimmed until Body cards are enabled). Defaults to **Floating card** (or **Docked panel**). |
+| **Floating table of contents** | Enable floating table of contents | On by default. Displays a floating outline rail beside notes; customize style, position, and level slider live from its palette button. |
+| **Floating table of contents** | Minimalist directory mode | Off by default (softly dimmed when disabled). Hides header buttons, progress bar, and slider for a pure heading list. |
+| **Interaction & hotkeys** | Click node to jump to note | On by default. Clicking a node scrolls and highlights its heading in any visible note. |
+| **Interaction & hotkeys** | Follow note cursor in mindmap | On by default. Keeps current zoom and centers the active branch as the editor cursor moves or Reading view scrolls. |
+| **Interaction & hotkeys** | Show canvas zoom indicator | On by default. Displays a subtle `- 100% +` readout in the bottom-left corner on wide panes. |
+| **Interaction & hotkeys** | Graceful animation | On by default. Animates layout changes smoothly (auto-disabled above 250 nodes or reduced motion). |
+| **Interaction & hotkeys** | Customize hotkeys | Opens Obsidian’s Hotkeys filtered to Outline Mindmap commands. |
 
 **Diagnostic commands** (via command palette): **Performance report** (measures layout, first render, and repaint timings) · **Follow report** (shows and copies the recent note-following trail for troubleshooting).
 
@@ -175,6 +197,16 @@ Once the plugin is enabled, get into flow in under a minute:
 
 ## Recent Updates
 
+- **1.3.13** — Added **Floating Table of Contents** (enabled by default) plus Reading-mode & settings polish:
+  - **In-place blooming & fluid physics**: Expands right under your pointer from the edge rail with a session-locked top anchor (zero slider flicker), zero-DOM-churn rail tracking on long notes, scrollbar clearance, and `↩` jump-back anchor;
+  - **4 curated styles with real mindmap sync**: **Clean / Rail / Editorial / Mindmap**—where **Mindmap** mirrors each note’s live palette and custom H1–H6 level colors;
+  - **Live customizer & Minimalist mode**: In-panel popover, cross-note level slider, `↑` / `↓` / `Enter` keyboard search, right-click mindmap branch focus, and **Minimalist directory mode**;
+  - **Additional polish**: Reading-view scroll sync for **Follow note cursor**, always-visible softly dimmed sub-settings, hidden native scrollbars, and zero stray hover tooltips.
+- **1.3.12** — Major UX & performance polish:
+  - Enabled **Follow note cursor in mindmap** by default with zoom-preserving comfort centering;
+  - Added decorative **Level-0 Note Root**, **Spotlight Canvas Search (`Mod + F`)**, **Subtree Focus Mode** with breadcrumbs, **Collapsed Descendant Count Badges**, **Drag Auto-Pan**, blank-canvas **H1–H6 creation menu**, and default body mode selection;
+  - Redesigned **Appearance & Export Inspector** with instant-apply mode, **Undo changes**, live SVG/scheme cards, **H1–H6** presets, lazy panel sections, and a draggable bottom sheet for narrow panes;
+  - Replaced external body FAB and dots with pooled CSS-masked node buttons (zero flicker, zero orphan icons), fixed docked-close layout restoration and settings scroll jumping, added toggleable corner zoom readout, and added viewport culling for 400+ node outlines.
 - **1.3.11** — Fixed default highlights so both default and all six named colors match the native theme; added per-level H1–H6 heading sizes with live preview.
 - **1.3.10** — Added four assignable branch movement commands, **Text only** nodes, and six-color highlights; improved title wrapping while renaming.
 
