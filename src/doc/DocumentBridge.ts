@@ -16,13 +16,12 @@ import {
   type Component,
   type Editor,
 } from 'obsidian'
-import type { EditorView } from '@codemirror/view'
 import { applyPlan as applyPlanToLines } from '../core/editplan'
 import { joinLines, splitLines } from '../core/parser'
 import type { EditPlan } from '../core/types'
+import { t } from '../i18n'
 import { planToChanges } from './changes'
-import { clearHighlight, revealAndHighlight } from './highlight'
-import { clearPreviewHighlight, revealPreviewLine } from './preview'
+import { cmOf, NoteRevealer } from './reveal'
 import { FileHistory, type HistoryDirection } from './FileHistory'
 
 export interface DocumentChange {
@@ -48,8 +47,6 @@ function hashText(text: string): number {
 const DEBOUNCE_MS = 16
 /** 待确认的自写 hash 保留条数。一个防抖窗口内最多也就连打这么几次。 */
 const PENDING_LIMIT = 16
-/** 长文档阅读模式给 Obsidian 渲染目标区块的最长等待时间。 */
-const PREVIEW_REVEAL_TIMEOUT_MS = 1000
 
 export class DocumentBridge {
   private file: TFile | null = null
@@ -62,15 +59,7 @@ export class DocumentBridge {
    * 只记最后一次的话，前几次的回声会被当成「用户改的」，把视图打回旧状态。
    */
   private pending: { path: string; hashes: number[] } | null = null
-  /** 当前有本插件行高亮的文件。 */
-  private highlighted: TFile | null = null
-  /** 阅读模式下当前高亮的渲染块。 */
-  private highlightedPreview: HTMLElement | null = null
-  /** 长文档的目标区块可能尚未渲染；下面四项共同托管一次有界等待。 */
-  private previewObserver: MutationObserver | null = null
-  private previewRevealFrame: number | null = null
-  private previewRevealTimeout: number | null = null
-  private previewRevealToken = 0
+  private readonly revealer: NoteRevealer
   private readonly unsubscribeHistory: () => void
   private changeVersion = 0
 
@@ -80,6 +69,7 @@ export class DocumentBridge {
     private readonly history = new FileHistory<TFile>(),
     private readonly canWrite: (file: TFile) => boolean = () => true,
   ) {
+    this.revealer = new NoteRevealer(app)
     this.unsubscribeHistory = history.subscribe((file, text) => {
       if (this.file !== file) return
       this.changeVersion++
@@ -191,10 +181,10 @@ export class DocumentBridge {
     await this.app.vault.process(file, (data) => {
       this.assertWritable(file)
       // An editor may have opened while the asynchronous file operation waited.
-      if (this.editorFor(file)) throw new Error('笔记已在编辑器中打开，请重试')
+      if (this.editorFor(file)) throw new Error(t('error.editorOpened'))
       const current = splitLines(data)
       if (base.length !== current.length || base.some((line, i) => line !== current[i])) {
-        throw new Error('笔记已在别处修改，本次操作已取消')
+        throw new Error(t('error.fileChangedCancel'))
       }
       before = data
       after = joinLines(applyPlanToLines(current, plan), eol)
@@ -301,128 +291,20 @@ export class DocumentBridge {
   revealLine(file: TFile, line: number): void {
     const view = this.visibleViewFor(file)
     if (!view) return
-    this.clearHighlight()
-
-    if (view.getMode() === 'preview') {
-      this.revealInPreview(view, file, line)
-      return
-    }
-
-    const cm = cmOf(view.editor)
-    if (cm) {
-      revealAndHighlight(cm, line)
-      this.highlighted = file
-    } else {
-      // 旧版编辑器没有 cm：至少把人滚到位，高亮只好放弃
-      view.editor.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch: 0 } }, true)
-    }
+    this.revealer.revealInView(view, file, line, { align: 'center' })
   }
 
   /**
    * 写入之后让笔记跟着当前节点走（M11）。
-   *
-   * 【陷阱 16】不给写入事务一个滚动目标，编辑器就会把【光标】带回视野；而本插件为了
-   * 不抢焦点，跳转时从不设选区（见 highlight.ts），那个编辑器的光标一直停在文首——
-   * 于是每在导图里编辑一次，笔记就跳回开头一次。这里补上滚动目标，把它按住。
-   *
-   * 紧跟在写入事务【之后】单独发一次，而不是塞进同一个事务：
-   * - 行号是按写入【之后】的文本算的，跟在后面发，位置语义才不含糊；
-   * - 不必把已经测透的 `planToChanges`（Obsidian 的 EditorChange）改写成 CM 的偏移量。
-   * 两次 dispatch 在同一个同步回合里完成，浏览器只绘一次，看不到抖动；这一次不改文档、
-   * 不动选区，因此不会在撤销栈里多出一步（陷阱 15 仍然成立）。
-   *
-   * 【只滚已经开着的编辑器】：用户在导图里敲字，不该顺手弹出一个新标签页。
    */
   private revealAfterWrite(file: TFile, editor: Editor, line: number | undefined): void {
     if (line === undefined || line < 0) return
-    const cm = cmOf(editor)
-    if (!cm) return
-    revealAndHighlight(cm, line)
-    this.highlighted = file
+    this.revealer.revealEditorLine(file, editor, line)
   }
 
-  /**
-   * 清掉本插件加的行高亮。
-   *
-   * 记的是 TFile 而不是 EditorView——叶子随时可能被关掉，
-   * 攥着一个已经销毁的编辑器实例就是泄漏（M4 验收最后一条）。
-   */
+  /** 清掉本插件加的行高亮。 */
   clearHighlight(): void {
-    this.cancelPendingPreviewReveal()
-    clearPreviewHighlight(this.highlightedPreview)
-    this.highlightedPreview = null
-
-    const file = this.highlighted
-    this.highlighted = null
-    if (!file) return
-    const editor = this.editorFor(file)
-    const cm = editor ? cmOf(editor) : null
-    if (cm) clearHighlight(cm)
-  }
-
-  /**
-   * 阅读模式长文档的两阶段定位：
-   * 1. 目标区块已渲染时直接居中；
-   * 2. 否则先让 Obsidian 按源码行滚到那里，再等它把区块放进 DOM。
-   *
-   * MutationObserver 只在这最多 1 秒内存活，回调合并到 rAF；连续点击会用 token
-   * 取消上一次，所以旧目标绝不会在稍后反跳回来。
-   */
-  private revealInPreview(view: MarkdownView, file: TFile, line: number): void {
-    const preview = view.previewMode
-    const token = this.previewRevealToken
-
-    const reveal = (): boolean => {
-      if (token !== this.previewRevealToken) return false
-      const cache = this.app.metadataCache.getFileCache(file)
-      const target = revealPreviewLine(preview, cache, file.path, line)
-      if (!target) return false
-      this.highlightedPreview = target
-      this.cancelPendingPreviewReveal()
-      return true
-    }
-
-    if (reveal()) return
-
-    const attempt = (): void => {
-      this.previewRevealFrame = null
-      if (token !== this.previewRevealToken) return
-      const current = this.visibleViewFor(file)
-      if (current !== view || current.getMode() !== 'preview') {
-        this.cancelPendingPreviewReveal()
-        return
-      }
-      reveal()
-    }
-    const queueAttempt = (): void => {
-      if (token !== this.previewRevealToken || this.previewRevealFrame !== null) return
-      this.previewRevealFrame = window.requestAnimationFrame(attempt)
-    }
-
-    this.previewObserver = new MutationObserver(queueAttempt)
-    this.previewObserver.observe(preview.containerEl, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-om-line-start', 'data-om-line-end', 'data-om-source-path'],
-    })
-    this.previewRevealTimeout = window.setTimeout(() => {
-      if (token === this.previewRevealToken) this.cancelPendingPreviewReveal()
-    }, PREVIEW_REVEAL_TIMEOUT_MS)
-
-    // applyScroll 的参数是源码行号。它只滚当前预览，不切模式、不抢焦点。
-    preview.applyScroll(line)
-    queueAttempt()
-  }
-
-  private cancelPendingPreviewReveal(): void {
-    this.previewRevealToken++
-    this.previewObserver?.disconnect()
-    this.previewObserver = null
-    if (this.previewRevealFrame !== null) window.cancelAnimationFrame(this.previewRevealFrame)
-    if (this.previewRevealTimeout !== null) window.clearTimeout(this.previewRevealTimeout)
-    this.previewRevealFrame = null
-    this.previewRevealTimeout = null
+    this.revealer.clear()
   }
 
   /**
@@ -477,7 +359,7 @@ export class DocumentBridge {
   }
 
   private assertWritable(file: TFile): void {
-    if (!this.canWrite(file)) throw new Error('导图已锁定，本次修改已取消')
+    if (!this.canWrite(file)) throw new Error(t('error.mapLocked'))
   }
 
   // ── 读取与防抖（第 4.2 节）──────────────────────────────────
@@ -523,14 +405,9 @@ export class DocumentBridge {
   }
 }
 
-/** Obsidian 的 Editor 底下就是一个 CM6 EditorView，但公开类型里没有它。 */
-function cmOf(editor: Editor): EditorView | null {
-  return (editor as unknown as { cm?: EditorView }).cm ?? null
-}
-
 /** Verify document lines match the snapshot before applying an EditPlan. */
 function assertUnchanged(base: string[], current: string[]): void {
   if (base.length !== current.length || base.some((line, i) => line !== current[i])) {
-    throw new Error('笔记已在别处修改，请重试')
+    throw new Error(t('error.fileChangedRetry'))
   }
 }

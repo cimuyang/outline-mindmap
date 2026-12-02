@@ -62,10 +62,17 @@ function hasField(view: EditorView): boolean {
  * 事务里【不带 selection】——带了就等于把光标挪进编辑器，那才是真正的抢焦点。
  * 只发滚动效果的话，键盘焦点留在原处（导图上）。
  */
-export function revealAndHighlight(view: EditorView, line: number): void {
+export function revealAndHighlight(
+  view: EditorView,
+  line: number,
+  y: 'center' | 'start' | 'end' | 'nearest' = 'center',
+  yMargin = 0,
+): void {
   const target = Math.min(Math.max(line, 0), view.state.doc.lines - 1)
   const pos = view.state.doc.line(target + 1).from
-  const effects: StateEffect<unknown>[] = [EditorView.scrollIntoView(pos, { y: 'center' })]
+  const effects: StateEffect<unknown>[] = [
+    EditorView.scrollIntoView(pos, yMargin > 0 ? { y, yMargin } : { y }),
+  ]
   if (hasField(view)) effects.push(setJumpLine.of(target))
   view.dispatch({ effects })
 }

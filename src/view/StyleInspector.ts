@@ -170,7 +170,6 @@ export class StyleInspector {
 
     this.el = opts.host.createDiv({ cls: 'om-inspector' })
     this.el.setAttribute('role', 'dialog')
-    this.el.setAttribute('aria-label', t('style.title'))
 
     this.el.addEventListener('keydown', e => {
       e.stopPropagation()
@@ -182,7 +181,6 @@ export class StyleInspector {
 
     // Narrow-viewport bottom sheet drag handle
     const grabber = this.el.createDiv({ cls: 'om-inspector-grabber' })
-    grabber.setAttribute('aria-label', t('style.sheetResize'))
     this.bindSheetGrabber(grabber)
 
     // Header (Tab switch + close button)

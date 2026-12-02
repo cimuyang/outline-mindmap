@@ -13,6 +13,7 @@ import {
 import { StyleStore } from './settings/StyleStore'
 import { ViewPreferences } from './settings/ViewPreferences'
 import { migrateBodyDrafts, removeBodyDrafts } from './view/BodyWorkspace'
+import { FloatingTocManager } from './toc/FloatingTocManager'
 import { MindmapView, VIEW_TYPE_MINDMAP } from './view/MindmapView'
 import { observeEphemeralState, searchState, type SearchState } from './view/search'
 
@@ -25,6 +26,7 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
   styles!: StyleStore
   openAs!: OpenAsStore
   preferences!: ViewPreferences
+  floatingToc!: FloatingTocManager
   private settingsWrite: Promise<void> = Promise.resolve()
   private openingMaps = Promise.resolve()
 
@@ -50,6 +52,8 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
     }))
 
     this.registerView(VIEW_TYPE_MINDMAP, leaf => new MindmapView(leaf, this))
+    this.floatingToc = new FloatingTocManager(this.app, this)
+    this.floatingToc.start(this)
     this.registerEditorExtension(highlightExtension())
     this.registerMarkdownPostProcessor((element, context) => {
       const info = context.getSectionInfo(element)
@@ -114,6 +118,24 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
       id: 'open-in-sidebar',
       name: t('command.openInSidebar'),
       callback: () => { void this.activateView('right') },
+    })
+
+    this.addCommand({
+      id: 'toggle-floating-toc',
+      name: t('command.toggleFloatingToc'),
+      callback: () => { this.floatingToc.toggleEnabled() },
+    })
+
+    this.addCommand({
+      id: 'pin-floating-toc',
+      name: t('command.pinFloatingToc'),
+      callback: () => { this.floatingToc.togglePinActive() },
+    })
+
+    this.addCommand({
+      id: 'search-floating-toc',
+      name: t('command.searchFloatingToc'),
+      callback: () => { this.floatingToc.openSearchActive() },
     })
 
     const viewActions: Array<readonly [string, string]> = [
@@ -205,8 +227,32 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
     for (const view of this.mindmapViews()) void view.refreshMapMode()
   }
 
+  refreshFloatingToc(): void {
+    this.floatingToc?.syncSettings()
+  }
+
   reloadMindmaps(): void {
     for (const view of this.mindmapViews()) void view.reparse()
+  }
+
+  async openSidebarMindmapFor(file: TFile): Promise<MindmapView | null> {
+    const workspace = this.app.workspace
+    const inSidebar = (leaf: WorkspaceLeaf): boolean => leaf.getRoot() === workspace.rightSplit
+    const existing = workspace
+      .getLeavesOfType(VIEW_TYPE_MINDMAP)
+      .find(leaf => inSidebar(leaf))
+    const leaf = existing ?? workspace.getRightLeaf(false)
+    if (!leaf) return null
+    if (!existing) await leaf.setViewState({ type: VIEW_TYPE_MINDMAP, active: true })
+    await workspace.revealLeaf(leaf)
+    const view = leaf.view instanceof MindmapView ? leaf.view : null
+    if (view) await view.showFile(file)
+    return view
+  }
+
+  async focusHeadingInMindmap(file: TFile, line: number): Promise<void> {
+    const view = await this.openSidebarMindmapFor(file)
+    if (view) await view.focusHeadingByLine(file, line)
   }
 
   private async replay(leaf: WorkspaceLeaf | null): Promise<void> {

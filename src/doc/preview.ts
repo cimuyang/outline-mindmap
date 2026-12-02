@@ -119,11 +119,12 @@ export function revealPreviewLine(
   cache: CachedMetadata | null,
   sourcePath: string,
   line: number,
+  block: ScrollLogicalPosition = 'center',
 ): HTMLElement | null {
   const target = findPreviewTarget(preview, cache, sourcePath, line)
   if (!target) return null
   target.classList.add(PREVIEW_HIGHLIGHT_CLASS)
-  target.scrollIntoView({ block: 'center', inline: 'nearest' })
+  target.scrollIntoView({ block, inline: 'nearest' })
   return target
 }
 

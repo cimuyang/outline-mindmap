@@ -6,6 +6,11 @@
 import { Notice, PluginSettingTab, Setting, type App, type Plugin, type TFile, type WorkspaceLeaf } from 'obsidian'
 import { t, type MsgKey } from '../i18n'
 import type { FileHistory } from '../doc/FileHistory'
+import {
+  DEFAULT_FLOATING_TOC,
+  normalizeFloatingToc,
+  type FloatingTocSettings,
+} from '../toc/types'
 import type { SearchState } from '../view/search'
 import { normalizeOpenAsData, type NoteMode, type OpenAsData } from './OpenAsStore'
 import { normalizeViewPreferences, type ViewPreferenceData, type ViewPreferences } from './ViewPreferences'
@@ -26,6 +31,7 @@ export interface MindmapSettings {
   deepListMarker: '-' | '1.'
   listNodes: boolean
   rememberOpenAs: boolean
+  floatingToc: FloatingTocSettings
   styles: StyleData
   openAs: OpenAsData
   views: ViewPreferenceData
@@ -46,6 +52,7 @@ export const DEFAULT_SETTINGS: MindmapSettings = {
   orderedListNodes: false,
   deepListMarker: '-',
   rememberOpenAs: true,
+  floatingToc: { ...DEFAULT_FLOATING_TOC },
   styles: defaultStyleData(),
   openAs: {},
   views: {},
@@ -71,6 +78,7 @@ export function normalizeSettings(raw: unknown): MindmapSettings {
     orderedListNodes: bool('orderedListNodes', DEFAULT_SETTINGS.orderedListNodes),
     listNodes: bool('listNodes', DEFAULT_SETTINGS.listNodes),
     rememberOpenAs: bool('rememberOpenAs', DEFAULT_SETTINGS.rememberOpenAs),
+    floatingToc: normalizeFloatingToc(o['floatingToc']),
     styles: normalizeStyleData(o['styles']),
     openAs: normalizeOpenAsData(o['openAs']),
     views: normalizeViewPreferences(o['views']),
@@ -85,6 +93,7 @@ export interface MindmapHost {
   saveSettings(): Promise<void>
   reloadMindmaps(): void
   refreshMapMode?(): void
+  refreshFloatingToc?(): void
   openAsNote(leaf: WorkspaceLeaf, file: TFile, mode?: NoteMode): Promise<void>
   openSearchResult(leaf: WorkspaceLeaf, file: TFile, state: SearchState, mode?: NoteMode): Promise<void>
 }
@@ -120,7 +129,7 @@ export class MindmapSettingTab extends PluginSettingTab {
         name: t('settings.deepFormat'),
         desc: t('settings.deepFormatDesc'),
         sub: true,
-        visible: () => s.listNodes && s.orderedListNodes,
+        active: () => s.listNodes && s.orderedListNodes,
         render: row => {
           row.addDropdown(dropdown => dropdown
             .addOption('-', t('settings.unordered'))
@@ -144,7 +153,7 @@ export class MindmapSettingTab extends PluginSettingTab {
         name: t('settings.bodyDefaultMode'),
         desc: t('settings.bodyDefaultModeDesc'),
         sub: true,
-        visible: () => s.nodeBody,
+        active: () => s.nodeBody,
         render: row => {
           row.addDropdown(dropdown => dropdown
             .addOption('floating', t('settings.bodyFloating'))
@@ -154,6 +163,34 @@ export class MindmapSettingTab extends PluginSettingTab {
               s.bodyDefaultMode = value === 'docked' ? 'docked' : 'floating'
               await this.host.saveSettings()
             }))
+        },
+      },
+    ]
+
+    const tocItems: SettingsRow[] = [
+      {
+        name: t('settings.tocEnabled'),
+        desc: t('settings.tocEnabledDesc'),
+        render: row => {
+          row.addToggle(control => control.setValue(s.floatingToc.enabled).onChange(async value => {
+            s.floatingToc.enabled = value
+            this.host.refreshFloatingToc?.()
+            this.syncVisibility()
+            await this.host.saveSettings()
+          }))
+        },
+      },
+      {
+        name: t('settings.tocMinimal'),
+        desc: t('settings.tocMinimalDesc'),
+        sub: true,
+        active: () => s.floatingToc.enabled,
+        render: row => {
+          row.addToggle(control => control.setValue(s.floatingToc.minimalMode).onChange(async value => {
+            s.floatingToc.minimalMode = value
+            this.host.refreshFloatingToc?.()
+            await this.host.saveSettings()
+          }))
         },
       },
     ]
@@ -200,6 +237,7 @@ export class MindmapSettingTab extends PluginSettingTab {
         ],
       },
       { type: 'group', heading: t('settings.bodyGroup'), items: bodyItems },
+      { type: 'group', heading: t('settings.tocGroup'), items: tocItems },
       {
         type: 'group',
         heading: t('settings.interaction'),
@@ -223,10 +261,7 @@ export class MindmapSettingTab extends PluginSettingTab {
   }
 
   override getSettingDefinitions() {
-    return this.groups().map(group => ({
-      ...group,
-      items: group.items.filter(item => !item.visible || item.visible()),
-    }))
+    return this.groups()
   }
 
   private openHotkeys(): void {
@@ -252,9 +287,9 @@ export class MindmapSettingTab extends PluginSettingTab {
         const row = new Setting(this.containerEl).setName(item.name).setDesc(item.desc)
         if (item.sub) row.settingEl.addClass('om-sub-setting')
         item.render(row)
-        const visible = item.visible
-        if (visible) {
-          this.visibilitySyncs.push(() => { row.settingEl.hidden = !visible() })
+        const active = item.active
+        if (active) {
+          this.visibilitySyncs.push(() => { row.settingEl.toggleClass('is-dimmed', !active()) })
         }
       }
     }
@@ -280,7 +315,7 @@ interface SettingsRow {
   name: string
   desc: string
   sub?: boolean
-  visible?: () => boolean
+  active?: () => boolean
   render(row: Setting): void
 }
 

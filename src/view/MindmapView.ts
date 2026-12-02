@@ -112,6 +112,7 @@ export class MindmapView extends ItemView {
   private tree: MindTree | null = null
   private visibleNodesCache: MindNode[] = []
   private descendantCountsCache = new Map<string, number>()
+  private bodyIndicatorsCache: ReadonlySet<string> = new Set()
   private cullFrame: number | null = null
   private headingFonts: FontSpec[] = []
   private font: FontSpec | null = null
@@ -752,6 +753,9 @@ export class MindmapView extends ItemView {
     this.connectors.destroy()
     this.canvas.destroy()
     this.tree = null
+    this.visibleNodesCache = []
+    this.descendantCountsCache = new Map()
+    this.bodyIndicatorsCache = new Set()
     this.boxes = new Map()
     this.order = []
     this.selection.clear()
@@ -806,6 +810,33 @@ export class MindmapView extends ItemView {
       this.initialViewport = undefined
       this.rememberViewport()
     }
+  }
+
+  async focusHeadingByLine(file: TFile, line: number): Promise<void> {
+    if (this.file?.path !== file.path || !this.tree) {
+      await this.showFile(file)
+    }
+    const tree = this.tree
+    if (!tree || this.file?.path !== file.path) return
+    let match: MindNode | null = null
+    for (const node of tree.byId.values()) {
+      if (node.titleLine < 0) continue
+      if (node.titleLine === line) {
+        match = node
+        break
+      }
+      if (node.titleLine < line && (!match || node.titleLine > match.titleLine)) {
+        match = node
+      }
+    }
+    if (!match || match.depth === 0) return
+    if (match.viewHidden) {
+      this.headingLevel = 0
+      this.rememberLevel(0)
+      clearHeadingFilter(tree)
+    }
+    this.setSelection(match.id)
+    this.focusMode?.enter(match.id)
   }
 
   private setAllCollapsed(collapsed: boolean): void {
@@ -1108,7 +1139,8 @@ export class MindmapView extends ItemView {
     } else if (this.canvasSearch?.active) {
       this.canvasSearch.refresh()
     } else if (this.boxes.size && sameGeometry(prevTree, this.tree)) {
-      this.nodeRenderer.setBodyIndicators(this.host.settings.nodeBody ? bodyIndicators(this.tree) : new Set())
+      this.bodyIndicatorsCache = this.host.settings.nodeBody ? bodyIndicators(this.tree) : new Set()
+      this.nodeRenderer.setBodyIndicators(this.bodyIndicatorsCache)
     } else {
       this.draw()
     }
@@ -1147,6 +1179,7 @@ export class MindmapView extends ItemView {
       this.motion.reset()
       this.visibleNodesCache = []
       this.descendantCountsCache = new Map()
+      this.bodyIndicatorsCache = new Set()
       this.nodeRenderer.render([], new Map(), this.selection, rootSide(this.direction))
       this.connectors.render([], new Map(), this.style.branch, 0, 0)
       this.boxes = new Map()
@@ -1165,6 +1198,7 @@ export class MindmapView extends ItemView {
     this.visibleNodesCache = nodes
     this.descendantCountsCache = buildDescendantCounts(tree)
     const bodyIds = this.host.settings.nodeBody ? bodyIndicators(tree) : new Set<string>()
+    this.bodyIndicatorsCache = bodyIds
     const animated = motionAllowed && nodes.length <= MOTION_NODE_LIMIT
     this.canvas.setAnimated(animated)
     this.boxes = boxes
@@ -1201,7 +1235,7 @@ export class MindmapView extends ItemView {
     this.cullFrame = this.viewWin().requestAnimationFrame(() => {
       this.cullFrame = null
       if (!this.ready || this.visibleNodesCache.length <= CULL_THRESHOLD || !this.boxes.size) return
-      const bodyIds = this.host.settings.nodeBody && this.tree ? bodyIndicators(this.tree) : undefined
+      const bodyIds = this.host.settings.nodeBody ? this.bodyIndicatorsCache : undefined
       this.renderFrame(this.boxes, bodyIds)
     })
   }
