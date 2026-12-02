@@ -9,6 +9,9 @@
     "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
     "deploy": "npm run build && node scripts/deploy.mjs",
     "typecheck": "tsc --noEmit --skipLibCheck",
+    "lint:ts": "eslint . --max-warnings 0",
+    "lint:css": "stylelint styles.css --max-warnings 0",
+    "lint": "npm run lint:ts && npm run lint:css",
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "vitest run --passWithNoTests",
     "test:integration": "vitest run --config vitest.integration.config.ts",
@@ -22,7 +25,11 @@
     "@codemirror/view": "6.38.6",
     "@types/node": "^22.10.0",
     "esbuild": "^0.24.0",
+    "eslint": "^9.39.4",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "obsidian": "^1.7.2",
+    "stylelint": "^17.16.0",
+    "stylelint-config-obsidianmd": "^0.1.0",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
   }

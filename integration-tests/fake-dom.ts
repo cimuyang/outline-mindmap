@@ -21,14 +21,39 @@ export class FakeClassList {
   }
 }
 
+export interface FakeDocument {
+  defaultView: unknown
+  createDocumentFragment?: () => FakeElement
+}
+
+export interface FakeEvent {
+  type: string
+  target: FakeElement
+  defaultPrevented: boolean
+  preventDefault(): void
+  stopPropagation(): void
+  stopImmediatePropagation(): void
+  [key: string]: unknown
+}
+
+export type FakeEventHandler = { handle(event: FakeEvent): void }['handle']
+
+const FALLBACK_VIEW = {
+  devicePixelRatio: 1,
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => {},
+}
+
 export class FakeElement {
-  get ownerDocument(): { defaultView: typeof globalThis; createDocumentFragment?: () => FakeElement } {
+  get ownerDocument(): FakeDocument {
     return {
-      defaultView: globalThis.window ?? globalThis,
+      defaultView: typeof window !== 'undefined' ? window : FALLBACK_VIEW,
       createDocumentFragment: () => new FakeElement('#fragment', true),
     }
   }
-  set ownerDocument(value: { defaultView: typeof globalThis; createDocumentFragment?: () => FakeElement }) {
+  set ownerDocument(value: FakeDocument) {
     Object.defineProperty(this, 'ownerDocument', { value, configurable: true, writable: true })
   }
   readonly classList = new FakeClassList()
@@ -38,7 +63,7 @@ export class FakeElement {
   readonly attributes: Record<string, string> = {}
   readonly captures = new Set<number>()
   readonly captureCalls: number[] = []
-  readonly listeners = new Map<string, Array<{ callback: (event: any) => void; capture: boolean }>>()
+  readonly listeners = new Map<string, Array<{ callback: FakeEventHandler; capture: boolean }>>()
   shown = true
   parent: FakeElement | null = null
 
@@ -108,7 +133,7 @@ export class FakeElement {
     return out
   }
 
-  createEl(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeElement {
+  private appendElement(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeElement {
     const child = new FakeElement(tag)
     if (options?.cls) child.classList.add(...options.cls.split(/\s+/))
     if (options?.text) child.appendText(options.text)
@@ -117,40 +142,44 @@ export class FakeElement {
     return child
   }
 
+  createEl(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeElement {
+    return this.appendElement(tag, options)
+  }
+
   createDiv(options?: { cls?: string; text?: string }): FakeElement {
-    return this.createEl('div', options)
+    return this.appendElement('div', options)
   }
 
   createSpan(options?: { cls?: string; text?: string }): FakeElement {
-    return this.createEl('span', options)
+    return this.appendElement('span', options)
   }
 
   createSvg(tag: string, options?: { cls?: string; attr?: Record<string, string> }): FakeElement {
-    const child = this.createEl(tag, options)
+    const child = this.appendElement(tag, options)
     for (const [key, value] of Object.entries(options?.attr ?? {})) child.setAttribute(key, value)
     return child
   }
 
-  addEventListener(type: string, callback: any, options?: boolean | { capture?: boolean }): void {
+  addEventListener(type: string, callback: FakeEventHandler, options?: boolean | { capture?: boolean }): void {
     const capture = typeof options === 'boolean' ? options : options?.capture === true
     const list = this.listeners.get(type) ?? []
     list.push({ callback, capture })
     this.listeners.set(type, list)
   }
 
-  removeEventListener(type: string, callback: unknown, options?: boolean | { capture?: boolean }): void {
+  removeEventListener(type: string, callback: FakeEventHandler, options?: boolean | { capture?: boolean }): void {
     const capture = typeof options === 'boolean' ? options : options?.capture === true
     this.listeners.set(type, (this.listeners.get(type) ?? [])
       .filter(listener => listener.callback !== callback || listener.capture !== capture))
   }
 
-  dispatch(type: string, input: Record<string, any> = {}): any {
+  dispatch(type: string, input: Record<string, unknown> = {}): FakeEvent {
     let stopped = false, immediate = false
-    const event = { ...input, type, target: this, defaultPrevented: false,
+    const event: FakeEvent = { ...input, type, target: this, defaultPrevented: false,
       preventDefault() { this.defaultPrevented = true },
       stopPropagation() { stopped = true }, stopImmediatePropagation() { stopped = immediate = true } }
-    const path: FakeElement[] = []
-    for (let el: FakeElement | null = this; el; el = el.parent) path.push(el)
+    const path: FakeElement[] = [this]
+    for (let el = this.parent; el; el = el.parent) path.push(el)
     const invoke = (el: FakeElement, capture: boolean) => {
       for (const listener of el.listeners.get(type) ?? []) {
         if (listener.capture === capture && !immediate) listener.callback(event)
@@ -163,13 +192,15 @@ export class FakeElement {
 
   setAttribute(name: string, value: string): void { this.attributes[name] = value }
   getAttribute(name: string): string | null {
-    if (name.startsWith('data-')) return this.dataset[name.slice(5).replace(/-([a-z])/g, (_all, c) => c.toUpperCase())] ?? null
+    if (name.startsWith('data-')) return this.dataset[name.slice(5).replace(/-([a-z])/g, (_all, c: string) => c.toUpperCase())] ?? null
     return this.attributes[name] ?? null
   }
   closest(selector: string): FakeElement | null {
     const classes = selector.split(',').map(part => part.trim().slice(1))
-    for (let el: FakeElement | null = this; el; el = el.parent) {
-      if (classes.some(cls => el!.classList.contains(cls))) return el
+    if (classes.some(cls => this.classList.contains(cls))) return this
+    for (let el = this.parent; el; el = el.parent) {
+      const current = el
+      if (classes.some(cls => current.classList.contains(cls))) return current
     }
     return null
   }

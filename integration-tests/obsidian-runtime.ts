@@ -1,5 +1,59 @@
 import { vi } from 'vitest'
-import { FakeElement } from './fake-dom'
+import { FakeElement, type FakeEventHandler } from './fake-dom'
+
+export interface EventTargetLike {
+  addEventListener(type: string, callback: FakeEventHandler, capture?: boolean): void
+  removeEventListener(type: string, callback: FakeEventHandler, capture?: boolean): void
+}
+
+export interface MockLeaf {
+  app?: unknown
+}
+
+export interface MockView {
+  setEphemeralState(state: unknown): void
+}
+
+export type SettingElement = FakeElement & { _toggle?: (v?: boolean) => void }
+
+export interface MockToggle {
+  setValue(v: boolean): MockToggle
+  onChange(fn: (v: boolean) => void): MockToggle
+}
+
+export interface MockSlider {
+  sliderEl: FakeElement
+  setLimits(): MockSlider
+  setValue(): MockSlider
+  onChange(): MockSlider
+}
+
+export interface MockDropdown {
+  addOption(): MockDropdown
+  setValue(): MockDropdown
+  onChange(): MockDropdown
+}
+
+export interface MockButton {
+  setButtonText(): MockButton
+  onClick(): MockButton
+}
+
+export interface MockColorPicker {
+  setValue(): MockColorPicker
+  onChange(): MockColorPicker
+}
+
+export interface MockMenuItem {
+  title?: string
+  _click?: () => void
+  setTitle(title: string): MockMenuItem
+  setIcon(): MockMenuItem
+  setDisabled(): MockMenuItem
+  setChecked(): MockMenuItem
+  onClick(fn: () => void): MockMenuItem
+  setSubmenu(): Menu
+}
 
 export const renderMath = vi.fn((source: string, display: boolean): HTMLElement => {
   if (source === String.raw`\bad`) throw new Error('invalid formula')
@@ -27,7 +81,7 @@ export class Component {
   }
   load(): void {}
   onunload(): void {}
-  registerDomEvent(el: any, type: string, callback: any, capture?: boolean): void {
+  registerDomEvent(el: EventTargetLike, type: string, callback: FakeEventHandler, capture?: boolean): void {
     el.addEventListener(type, callback, capture)
     this.register(() => el.removeEventListener(type, callback, capture))
   }
@@ -41,10 +95,10 @@ export class Component {
   }
 }
 export class ItemView extends Component {
-  app: any
+  app: unknown
   contentEl = new FakeElement()
   containerEl = new FakeElement()
-  constructor(public leaf: any) { super(); this.app = leaf.app }
+  constructor(public leaf: MockLeaf) { super(); this.app = leaf.app }
   getState(): Record<string, unknown> { return {} }
   async setState(_state: unknown, _result: unknown): Promise<void> {}
   onPaneMenu(): void {}
@@ -54,18 +108,18 @@ export class FileView extends ItemView {
 }
 export class MarkdownView extends FileView {
   editor: unknown = null
-  constructor(leaf: any = { app: {} }) { super(leaf) }
+  constructor(leaf: MockLeaf = { app: {} }) { super(leaf) }
   getMode(): string { return 'source' }
   setEphemeralState(_state: unknown): void {}
   getEphemeralState(): Record<string, unknown> { return {} }
 }
 export class WorkspaceLeaf {
-  view: any
-  constructor(public app: any) {}
-  setEphemeralState(state: unknown): void { this.view.setEphemeralState(state) }
+  view: MockView | undefined = undefined
+  constructor(public app: unknown) {}
+  setEphemeralState(state: unknown): void { this.view?.setEphemeralState(state) }
 }
 export class Plugin extends Component {
-  constructor(public app: any) { super() }
+  constructor(public app: unknown) { super() }
   async loadData(): Promise<null> { return null }
   async saveData(_data: unknown): Promise<void> {}
   registerView(_type: string, _create: unknown): void {}
@@ -77,53 +131,53 @@ export class Plugin extends Component {
 }
 export class PluginSettingTab {
   containerEl = new FakeElement('div')
-  constructor(public app?: any, public plugin?: any) {}
+  constructor(public app?: unknown, public plugin?: unknown) {}
   display(): void {}
 }
 export class Modal {}
 export class Setting {
-  settingEl = new FakeElement('div')
+  settingEl: SettingElement = new FakeElement('div')
   controlEl = this.settingEl.createDiv({ cls: 'setting-item-control' })
   constructor(containerEl?: FakeElement) { containerEl?.appendChild?.(this.settingEl) }
   setName(name = ''): this { this.settingEl.dataset['name'] = name; return this }
   setDesc(): this { return this }
   setHeading(): this { return this }
   setClass(cls: string): this { this.settingEl.addClass(cls); return this }
-  addToggle(cb: (c: any) => void): this {
+  addToggle(cb: (c: MockToggle) => void): this {
     let val = false
-    const c = {
+    const c: MockToggle = {
       setValue: (v: boolean) => { val = v; return c },
       onChange: (fn: (v: boolean) => void) => {
-        ;(this.settingEl as any)._toggle = (v = !val) => { val = v; fn(v) }
+        this.settingEl._toggle = (v = !val) => { val = v; fn(v) }
         return c
       },
     }
     cb(c); return this
   }
-  addSlider(cb: (c: any) => void): this {
-    const c = { sliderEl: new FakeElement('input'), setLimits: () => c, setValue: () => c, onChange: () => c }
+  addSlider(cb: (c: MockSlider) => void): this {
+    const c: MockSlider = { sliderEl: new FakeElement('input'), setLimits: () => c, setValue: () => c, onChange: () => c }
     cb(c); return this
   }
-  addDropdown(cb: (c: any) => void): this {
-    const c = { addOption: () => c, setValue: () => c, onChange: () => c }
+  addDropdown(cb: (c: MockDropdown) => void): this {
+    const c: MockDropdown = { addOption: () => c, setValue: () => c, onChange: () => c }
     cb(c); return this
   }
-  addButton(cb: (c: any) => void): this {
-    const c = { setButtonText: () => c, onClick: () => c }
+  addButton(cb: (c: MockButton) => void): this {
+    const c: MockButton = { setButtonText: () => c, onClick: () => c }
     cb(c); return this
   }
-  addColorPicker(cb: (c: any) => void): this {
-    const c = { setValue: () => c, onChange: () => c }
+  addColorPicker(cb: (c: MockColorPicker) => void): this {
+    const c: MockColorPicker = { setValue: () => c, onChange: () => c }
     cb(c); return this
   }
 }
 export class Menu {
   static last: Menu | null = null
-  items: Array<{ title?: string; _click?: () => void; [k: string]: any }> = []
+  items: MockMenuItem[] = []
   private hideCbs: Array<() => void> = []
   constructor() { Menu.last = this }
-  addItem(cb: (item: any) => void): this {
-    const item: { title?: string; _click?: () => void; [k: string]: any } = {
+  addItem(cb: (item: MockMenuItem) => void): this {
+    const item: MockMenuItem = {
       setTitle: (title: string) => { item.title = title; return item },
       setIcon: () => item,
       setDisabled: () => item,
