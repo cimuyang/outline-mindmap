@@ -1,4 +1,4 @@
-import { Notice, type App, type Component, type TFile } from 'obsidian'
+import { Notice, Platform, type App, type Component, type TFile } from 'obsidian'
 import { bodyPlan, bodyRange, readBody, rebaseBody, type BodyRange } from '../core/body'
 import { applyPlan } from '../core/editplan'
 import { joinLines, parse } from '../core/parser'
@@ -39,7 +39,9 @@ export interface BodyWorkspaceHooks {
   parseOptions: () => ParseOptions
   onRefresh: (text: string) => void
   onAfterClose: () => void
+  onSurfaceChange?: () => void
   onSelect: (id: string) => void
+  onRevealNode?: (id: string) => void
   isFocused?: ((id: string) => boolean) | undefined
 }
 
@@ -135,6 +137,7 @@ export class BodyWorkspace {
       }
     }
     this.hooks.hostEl.toggleClass('om-body-pinned', hasPinned)
+    this.hooks.onSurfaceChange?.()
   }
 
   private setCardPinned(card: BodyCard, pinned: boolean): void {
@@ -198,7 +201,8 @@ export class BodyWorkspace {
 
     const request = ++this.openGeneration
     const nodeId = node.id
-    const wasPinned = this.activeCard ? this.activeCard.pinned : this.hooks.defaultDocked()
+    const isNarrow = Platform.isMobile || (this.hooks.hostEl.clientWidth > 0 && this.hooks.hostEl.clientWidth <= 650)
+    const wasPinned = isNarrow ? true : (this.activeCard ? this.activeCard.pinned : this.hooks.defaultDocked())
 
     if (this.activeCard && !await this.activeCard.flush()) return
     if (this.hooks.file() !== file || !this.hooks.tree() || request !== this.openGeneration) return
@@ -240,6 +244,7 @@ export class BodyWorkspace {
       }
     }
     const draft = restore && recovered && recovered.title === node.text ? recovered.text : undefined
+    const startInPreview = Platform.isMobile && source.trim().length > 0 && draft === undefined
 
     const card = new BodyCard(
       this.hooks.hostEl,
@@ -306,6 +311,7 @@ export class BodyWorkspace {
         onDockChange: pinned => this.setCardPinned(card, pinned),
       },
       draft,
+      startInPreview,
     )
 
     this.activeCard = card
@@ -313,7 +319,15 @@ export class BodyWorkspace {
     card.setPinned(wasPinned)
     this.syncDockClass()
 
-    card.el.addEventListener('pointerdown', () => {
+    if (wasPinned && isNarrow && this.hooks.onRevealNode) {
+      const revealId = node.id
+      const win = this.hooks.hostEl.ownerDocument?.defaultView ?? window
+      win.requestAnimationFrame?.(() => {
+        if (this.activeCard === card) this.hooks.onRevealNode?.(revealId)
+      })
+    }
+
+    card.registerDomEvent(card.el, 'pointerdown', () => {
       for (const element of Array.from(this.hooks.hostEl.querySelectorAll<HTMLElement>('.om-body-card'))) {
         element.removeClass('is-front')
       }
@@ -321,12 +335,13 @@ export class BodyWorkspace {
     })
 
     if (focus) {
-      card.el.querySelector('textarea')?.focus({ preventScroll: true })
+      if (!startInPreview) card.el.querySelector('textarea')?.focus({ preventScroll: true })
       this.hooks.onSelect(node.id)
     }
     if (draft !== undefined && recovered && recovered.source !== source) card.markConflict()
 
-    const anchorEl = this.hooks.hostEl.querySelector<HTMLElement>(`[data-node-id="${node.id}"]`)
+    const anchorEl = Array.from(this.hooks.hostEl.querySelectorAll<HTMLElement>('.om-node'))
+      .find(el => el.dataset['nodeId'] === node.id)
     if (anchorEl) {
       const rect = anchorEl.getBoundingClientRect()
       const host = this.hooks.hostEl.getBoundingClientRect()

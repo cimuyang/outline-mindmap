@@ -28,6 +28,9 @@ export interface EditSessionHooks {
   parseOptions: () => ParseOptions
   editor: () => InlineEditor | undefined
   canvas: () => Canvas | undefined
+  ensureVisible?: (box: Box) => void
+  prepareForEdit?: (box: Box) => void
+  onSessionChange?: () => void
   draw: () => void
   select: (id: string) => void
   reveal: (id: string | null) => void
@@ -109,6 +112,7 @@ export class EditSession {
       returnTo: this.hooks.focusId(),
     }
     this.openEditor(draft, '')
+    this.hooks.onSessionChange?.()
   }
 
   beginRename(id: string): void {
@@ -125,6 +129,7 @@ export class EditSession {
       returnTo: id,
     }
     this.openEditor(node, node.text)
+    this.hooks.onSessionChange?.()
   }
 
   readonly onInput = (text: string): void => {
@@ -136,7 +141,8 @@ export class EditSession {
     const box: Box | undefined = this.hooks.boxes().get(s.node.id)
     if (box) {
       this.hooks.editor()?.place(box)
-      this.hooks.canvas()?.ensureVisible(box)
+      if (this.hooks.ensureVisible) this.hooks.ensureVisible(box)
+      else this.hooks.canvas()?.ensureVisible(box)
     }
   }
 
@@ -171,6 +177,7 @@ export class EditSession {
     }
     if (committed) this.hooks.select(committed)
     this.hooks.flushPending()
+    this.hooks.onSessionChange?.()
   }
 
   readonly onCancel = (): void => {
@@ -188,6 +195,7 @@ export class EditSession {
     else s.node.text = s.originalText
     this.hooks.setSelection(s.returnTo !== null && this.hooks.nodeById(s.returnTo) ? s.returnTo : null)
     this.hooks.draw()
+    this.hooks.onSessionChange?.()
   }
 
   private openEditor(node: MindNode, text: string): void {
@@ -198,7 +206,9 @@ export class EditSession {
       this.cancel()
       return
     }
-    this.hooks.canvas()?.ensureVisible(box)
+    if (this.hooks.prepareForEdit) this.hooks.prepareForEdit(box)
+    else if (this.hooks.ensureVisible) this.hooks.ensureVisible(box)
+    else this.hooks.canvas()?.ensureVisible(box)
     this.hooks.editor()?.start(box, text, node.kind === 'heading' ? node.depth : 0)
   }
 

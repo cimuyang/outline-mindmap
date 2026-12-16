@@ -5,6 +5,8 @@ import { plainText } from './inline'
 
 export interface CanvasSearchHooks {
   tree: () => MindTree | null
+  focusRootId?: () => string | null
+  onRevealNode?: (id: string) => void
   onChange: (matches: ReadonlyMap<string, readonly string[]>, focusId: string | null) => void
   onClose: () => void
 }
@@ -107,17 +109,27 @@ export class CanvasSearch {
     const tree = this.hooks.tree()
     const needle = this.query.trim().toLowerCase()
     this.hits = []
+    const includeHidden = typeof this.hooks.onRevealNode === 'function'
     if (tree && needle) {
+      const check = (node: MindNode): void => {
+        if ((includeHidden || !node.viewHidden) && plainText(node.text).toLowerCase().includes(needle)) {
+          this.hits.push(node.id)
+        }
+      }
       const walk = (node: MindNode): void => {
         for (const child of node.children) {
-          if (!child.viewHidden) {
-            const visible = plainText(child.text)
-            if (visible.toLowerCase().includes(needle)) this.hits.push(child.id)
-          }
+          check(child)
           walk(child)
         }
       }
-      walk(tree.root)
+      const focusId = this.hooks.focusRootId?.()
+      const focused = focusId ? tree.byId.get(focusId) : undefined
+      if (focused) {
+        check(focused)
+        walk(focused)
+      } else {
+        walk(tree.root)
+      }
     }
 
     if (this.hits.length === 0) {
@@ -137,6 +149,7 @@ export class CanvasSearch {
     const node = tree?.byId.get(id)
     if (!node) return
     for (let p = node.parent; p && p.depth > 0; p = p.parent) p.collapsed = false
+    this.hooks.onRevealNode?.(id)
   }
 
   private buildHighlights(): Map<string, string[]> {

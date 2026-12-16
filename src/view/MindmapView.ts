@@ -9,6 +9,7 @@ import {
   MarkdownView,
   Menu,
   Notice,
+  Platform,
   loadMathJax,
   type TFile,
   type ViewStateResult,
@@ -31,6 +32,7 @@ import {
   type NavDirection,
 } from '../core/tree'
 import type { EditPlan, MindNode, MindTree, ParseOptions } from '../core/types'
+import { CoreError } from '../core/types'
 import { DocumentBridge, type DocumentChange } from '../doc/DocumentBridge'
 import type { HistoryDirection } from '../doc/FileHistory'
 import { t } from '../i18n'
@@ -58,7 +60,7 @@ import { Canvas } from './Canvas'
 import { CanvasSearch } from './CanvasSearch'
 import { runClipboardAction } from './ClipboardOps'
 import { Connectors } from './Connectors'
-import { showCanvasMenu } from './ContextMenu'
+import { showCanvasMenuAt, type MenuPosition } from './ContextMenu'
 import { CursorFollow } from './CursorFollow'
 import { DragController, subtreeIds, type DropResult } from './DragController'
 import { EditSession, type Session } from './EditSession'
@@ -70,15 +72,17 @@ import {
   applyStyleVars,
   cachedExpandedSize,
   classifyStyleChange,
+  createCurrentExportLayer,
   createExportLayer,
   styleChangesFont,
   type StyleChangeKind,
 } from './StyleBridge'
 import { StyleInspector } from './StyleInspector'
 import { Toolbar, ZoomIndicator } from './Toolbar'
+import { TouchActionBar } from './TouchActionBar'
 import { ExportSizeError, exportMap } from './exportMap'
 import { fileToShow } from './follow'
-import { clearMeasureCache, headingFont, measureNode, readFont, toggleSize, type FontSpec } from './measure'
+import { BODY_ICON_EXTRA_W, clearMeasureCache, headingFont, measureNode, readFont, toggleSize, type FontSpec } from './measure'
 import { searchState, searchTargets, type SearchState } from './search'
 
 export const VIEW_TYPE_MINDMAP = 'outline-mindmap'
@@ -91,7 +95,11 @@ export class MindmapView extends ItemView {
   private inspector: StyleInspector | null = null
   private editSession: EditSession | null = null
   private zoomHud: ZoomIndicator | null = null
+  private touchBar: TouchActionBar | null = null
   private hudTop: HTMLElement | null = null
+  private touchMode = Platform.isMobile
+  private kbOffset = 0
+  private vvCleanup: (() => void) | null = null
 
   private loadGeneration = 0
   private headingLevel = 0
@@ -185,6 +193,15 @@ export class MindmapView extends ItemView {
       parseOptions: () => this.parseOptions(),
       editor: () => this.editor,
       canvas: () => this.canvas,
+      ensureVisible: box => this.ensureBoxVisible(box),
+      prepareForEdit: box => {
+        if (this.touchMode && typeof this.canvas.focusForEdit === 'function') {
+          this.canvas.focusForEdit(box, 0.95, this.kbOffset + 64)
+        } else {
+          this.ensureBoxVisible(box)
+        }
+      },
+      onSessionChange: () => this.syncTouchBar(),
       draw: () => this.draw(),
       select: id => this.select(id),
       reveal: id => this.reveal(id),
@@ -344,9 +361,18 @@ export class MindmapView extends ItemView {
     if (viewport) this.host.preferences.rememberViewport(this.file.path, viewport)
   }
 
+  private defaultLocked(): boolean {
+    const mode = this.host.settings.defaultLock
+    return mode === 'always' || (mode === 'mobile' && Platform.isMobile)
+  }
+
+  private isReadingLocked(file: TFile): boolean {
+    if (Platform.isMobile) return false
+    return this.bridge.isReading(file) || (this.file === file && this.noteMode === 'preview')
+  }
+
   private canWriteFile(file: TFile): boolean {
-    return !this.host.preferences.isLocked(file.path) && !this.bridge.isReading(file) &&
-      !(this.file === file && this.noteMode === 'preview')
+    return !this.host.preferences.isLocked(file.path, this.defaultLocked()) && !this.isReadingLocked(file)
   }
 
   private canEdit(): boolean {
@@ -357,8 +383,9 @@ export class MindmapView extends ItemView {
   private syncLock(force = false): void {
     const mode = this.file ? this.bridge.noteMode(this.file) : null
     if (mode) this.noteMode = mode
-    const forced = !!this.file && this.noteMode === 'preview'
-    const locked = forced || (!!this.file && this.host.preferences.isLocked(this.file.path))
+    else if (!this.pinned) this.noteMode = 'source'
+    const forced = !Platform.isMobile && !!this.file && this.noteMode === 'preview'
+    const locked = forced || (!!this.file && this.host.preferences.isLocked(this.file.path, this.defaultLocked()))
     const changed = locked !== this.locked || forced !== this.forcedLock
     this.locked = locked
     this.forcedLock = forced
@@ -371,16 +398,25 @@ export class MindmapView extends ItemView {
       this.contentEl.toggleClass('is-locked', locked)
       this.toolbar.setLocked(locked, forced, !!this.file)
       this.bodyWorkspace?.setWritable(!locked)
+      this.syncTouchBar()
     }
   }
 
   private toggleLock(): void {
     this.syncLock()
-    if (this.file && !this.forcedLock) this.host.preferences.setLocked(this.file.path, !this.locked)
+    if (this.file && !this.forcedLock) {
+      this.host.preferences.setLocked(this.file.path, !this.locked, this.defaultLocked())
+    }
+  }
+
+  refreshUi(): void {
+    this.zoomHud?.setVisible(this.host.settings.showZoomIndicator)
+    this.syncLock(true)
+    this.syncTouchBar()
   }
 
   private observeNoteMode(): void {
-    if (typeof MutationObserver === 'undefined') return
+    if (Platform.isMobile || typeof MutationObserver === 'undefined') return
     const containers = this.app.workspace.getLeavesOfType('markdown')
       .map(leaf => leaf.view)
       .filter((view): view is MarkdownView => view instanceof MarkdownView && view.file === this.file)
@@ -489,8 +525,8 @@ export class MindmapView extends ItemView {
   override async onOpen(): Promise<void> {
     try {
       await loadMathJax()
-    } catch (err: unknown) {
-      console.warn('[outline-mindmap] loadMathJax failed', err)
+    } catch {
+      // MathJax may be unavailable offline or in minimal test environments
     }
 
     const host = this.contentEl
@@ -516,7 +552,7 @@ export class MindmapView extends ItemView {
         this.cancelSession()
         this.flushPending()
       },
-      panNodes: () => { this.syncLock(); return this.locked },
+      panNodes: () => !this.drag.active,
       onScaleChange: scale => this.zoomHud?.setScale(scale),
       onTransform: () => this.scheduleCullRefresh(),
     })
@@ -527,7 +563,6 @@ export class MindmapView extends ItemView {
 
     this.toolbar = new Toolbar(this.hudTop, {
       fit: () => this.fitToScreen(),
-      zoom: factor => this.canvas.zoomBy(factor),
       expandAll: () => {
         const hasCollapsed = this.tree ? hasCollapsedNodes(this.tree) : false
         this.setAllCollapsed(!hasCollapsed)
@@ -554,6 +589,7 @@ export class MindmapView extends ItemView {
       onInput: this.onEditorInput,
       onCommit: this.onEditorCommit,
       onCancel: this.onEditorCancel,
+      isTouch: () => this.touchMode,
     })
 
     this.drag = new DragController(nodeLayer, {
@@ -562,6 +598,10 @@ export class MindmapView extends ItemView {
       boxes: () => this.boxes,
       order: () => this.order,
       enabled: () => this.canEdit() && !this.editor.active && this.session === null && this.tree !== null && !this.historyBusy,
+      onTouchDragStart: () => {
+        this.canvas.releasePan()
+      },
+      onTouchLongPress: (nodeId, x, y) => this.openTouchMenu(nodeId, x, y),
       onDrop: this.onDrop,
       onVisual: (dragging, into) => this.nodeRenderer.setDragVisual(dragging, into),
     })
@@ -585,10 +625,19 @@ export class MindmapView extends ItemView {
       defaultDocked: () => this.host.settings.bodyDefaultMode === 'docked',
       parseOptions: () => this.parseOptions(),
       onRefresh: text => this.refresh(text),
-      onAfterClose: () => this.canvas.focus(),
+      onAfterClose: () => {
+        this.canvas.focus()
+        this.syncTouchBar()
+      },
+      onSurfaceChange: () => this.syncTouchBar(),
       onSelect: id => {
         this.setSelection(id)
         this.nodeRenderer.setSelection(this.selection)
+        this.syncTouchBar()
+      },
+      onRevealNode: id => {
+        const box = this.boxes.get(id)
+        if (box) this.ensureBoxVisible(box)
       },
       isFocused: id => this.focusId === id,
     })
@@ -605,17 +654,79 @@ export class MindmapView extends ItemView {
 
     this.canvasSearch = new CanvasSearch(this.hudTop, {
       tree: () => this.tree,
+      focusRootId: () => this.focusMode?.rootId ?? null,
+      onRevealNode: id => this.revealNodeInFilter(id),
       onChange: (matches, focusId) => {
         this.nodeRenderer.setSearch(matches)
         if (focusId) this.setSelection(focusId)
         this.draw()
         if (focusId) {
           const box = this.boxes.get(focusId)
-          if (box) this.canvas.centerOn(box, true, 0.85)
+          if (box) {
+            if (this.kbOffset > 0 && typeof this.canvas.focusForEdit === 'function') {
+              this.canvas.focusForEdit(box, 0.85, this.kbOffset, 0.42)
+            } else {
+              this.canvas.centerOn(box, true, 0.85)
+            }
+          }
         }
+        this.syncTouchBar()
       },
       onClose: () => this.canvas.focus(),
     })
+
+    this.touchBar = new TouchActionBar(host, {
+      onEdit: () => {
+        if (this.focusId && this.nodeById(this.focusId)?.depth !== 0) this.beginRename(this.focusId)
+      },
+      onAddChild: () => this.startChild(),
+      onAddSibling: () => this.startSibling(),
+      onAddRoot: () => this.beginDraft({ type: 'root', level: 1 }),
+      onOpenBody: () => {
+        const node = this.selectedNode()
+        if (node && node.depth > 0) void this.bodyWorkspace?.open(node)
+      },
+      onFocusBranch: () => {
+        if (this.focusId && this.nodeById(this.focusId)?.depth !== 0) this.focusMode?.enter(this.focusId)
+      },
+      onToggleCollapse: () => {
+        const node = this.selectedNode()
+        if (node && node.children.length > 0) this.setCollapsed(node, !node.collapsed)
+      },
+      onMoreMenu: rect => {
+        this.openContextMenuAt(
+          { clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top - 6) },
+          this.focusId ?? undefined,
+        )
+      },
+      onUnlock: () => this.toggleLock(),
+      onUndo: () => { void this.stepHistory('undo') },
+      onRedo: () => { void this.stepHistory('redo') },
+      onCommitEdit: next => this.editor.commit(next),
+      onCancelEdit: () => this.editor.cancel(),
+    })
+
+    const vv = win.visualViewport
+    if (vv) {
+      const updateKb = (): void => {
+        const offset = Math.max(0, Math.round(win.innerHeight - (vv.height + vv.offsetTop)))
+        const nextKb = offset > 60 ? offset : 0
+        if (nextKb !== this.kbOffset) {
+          this.kbOffset = nextKb
+          this.contentEl.setCssProps({ '--om-kb-offset': `${nextKb}px` })
+          if (this.session) {
+            const box = this.boxes.get(this.session.node.id)
+            if (box) this.ensureBoxVisible(box)
+          }
+        }
+      }
+      vv.addEventListener('resize', updateKb)
+      vv.addEventListener('scroll', updateKb)
+      this.vvCleanup = () => {
+        vv.removeEventListener('resize', updateKb)
+        vv.removeEventListener('scroll', updateKb)
+      }
+    }
 
     this.cursorFollow = new CursorFollow({
       app: this.app,
@@ -644,10 +755,11 @@ export class MindmapView extends ItemView {
     })
 
     this.registerDomEvent(nodeLayer, 'click', this.onLayerClick)
+    this.registerDomEvent(this.canvas.viewport, 'click', this.onViewportClick)
     this.registerDomEvent(this.canvas.viewport, 'contextmenu', this.onNodeMenu)
     this.registerDomEvent(this.canvas.viewport, 'dblclick', this.onDoubleClick)
     this.registerDomEvent(this.canvas.viewport, 'keydown', this.onKeyDown)
-    this.registerDomEvent(this.canvas.viewport, 'pointerdown', () => this.motion.finish(), true)
+    this.registerDomEvent(this.canvas.viewport, 'pointerdown', this.onViewportPointerDown, true)
 
     this.unsubscribePreferences = this.host.preferences.subscribe(() => this.syncLock(true))
     this.syncLock(true)
@@ -710,16 +822,21 @@ export class MindmapView extends ItemView {
     this.pendingPath = null
     const shown = pending !== null && (await this.showRestored(pending))
     if (!shown) await this.syncActiveFile(true, 'onOpen')
+    this.syncTouchBar()
   }
 
   override async onClose(): Promise<void> {
     this.loadGeneration++
+    this.vvCleanup?.()
+    this.vvCleanup = null
     if (this.cullFrame !== null) {
       this.viewWin().cancelAnimationFrame(this.cullFrame)
       this.cullFrame = null
     }
     this.inspector?.close()
     this.inspector = null
+    this.touchBar?.destroy()
+    this.touchBar = null
     this.zoomHud?.destroy()
     this.zoomHud = null
     this.hudTop?.remove()
@@ -953,6 +1070,7 @@ export class MindmapView extends ItemView {
       onClose: () => {
         this.inspector = null
         this.canvas.focus()
+        this.syncTouchBar()
       },
       exportImage: source ? async (format, background, scale, page, padding, expandAll) => {
         let exportLayer: HTMLElement | undefined
@@ -960,11 +1078,22 @@ export class MindmapView extends ItemView {
           if (this.file !== source || !this.ready) throw new Error('The source map changed')
           this.motion.finish()
           if (expandAll && this.tree) {
-            exportLayer = createExportLayer(
+            exportLayer = await createExportLayer(
               this.contentEl,
               this.tree,
               source.basename,
               this.parseOptions(),
+              this.layoutOptions(true),
+              this.style.branch,
+              this.direction,
+              this.showDocRootActive(),
+              this.focusMode?.rootId ?? null,
+            )
+          } else if (!expandAll && this.tree && this.visibleNodesCache.length > CULL_THRESHOLD) {
+            exportLayer = await createCurrentExportLayer(
+              this.contentEl,
+              this.tree,
+              source.basename,
               this.layoutOptions(true),
               this.style.branch,
               this.direction,
@@ -1000,6 +1129,7 @@ export class MindmapView extends ItemView {
         )
       },
     })
+    this.syncTouchBar()
   }
 
   private parseOptions(): ParseOptions {
@@ -1112,7 +1242,7 @@ export class MindmapView extends ItemView {
     this.refresh(change.text)
   }
 
-  private refresh(text: string, hint?: CrossParentHint, preReconciled?: MindTree): void {
+  private refresh(text: string, hint?: CrossParentHint, preReconciled?: MindTree, forceDraw = false): void {
     this.loadGeneration++
     const prevTree = this.tree
     this.tree = preReconciled ?? reconcile(prevTree, parse(text, this.parseOptions()), hint)
@@ -1133,17 +1263,20 @@ export class MindmapView extends ItemView {
       if (this.search) this.search.pending = true
     }
 
+    const nextBodyIds = this.host.settings.nodeBody ? bodyIndicators(this.tree) : new Set<string>()
     if (this.search && !this.search.pending && !searchTargets(this.tree, this.search.state)) this.clearSearch()
     if (this.search) {
       this.applySearch()
     } else if (this.canvasSearch?.active) {
       this.canvasSearch.refresh()
-    } else if (this.boxes.size && sameGeometry(prevTree, this.tree)) {
-      this.bodyIndicatorsCache = this.host.settings.nodeBody ? bodyIndicators(this.tree) : new Set()
+    } else if (!forceDraw && this.boxes.size && sameGeometry(prevTree, this.tree) &&
+        sameIdSet(this.bodyIndicatorsCache, nextBodyIds)) {
+      this.bodyIndicatorsCache = nextBodyIds
       this.nodeRenderer.setBodyIndicators(this.bodyIndicatorsCache)
     } else {
       this.draw()
     }
+    this.syncTouchBar()
   }
 
   private flushPending(): void {
@@ -1161,8 +1294,7 @@ export class MindmapView extends ItemView {
     const generation = ++this.loadGeneration
     const text = await this.bridge.readText(file)
     if (generation !== this.loadGeneration || this.file?.path !== file.path) return
-    this.refresh(text)
-    this.draw()
+    this.refresh(text, undefined, undefined, true)
   }
 
   // ── Rendering ─────────────────────────────────────────────────
@@ -1190,15 +1322,15 @@ export class MindmapView extends ItemView {
 
     this.toolbar.setFolded(hasCollapsedNodes(tree))
     this.contentEl.toggleClass('om-body-enabled', this.host.settings.nodeBody)
-    const opts = this.layoutOptions()
+    const bodyIds = this.host.settings.nodeBody ? bodyIndicators(tree) : new Set<string>()
+    this.bodyIndicatorsCache = bodyIds
+    const opts = this.layoutOptions(false, bodyIds)
     opts.includeRoot = includeRoot
     opts.focusRootId = focusRootId
     const boxes = layout(tree, opts)
     const nodes = visibleNodes(tree, includeRoot, focusRootId)
     this.visibleNodesCache = nodes
     this.descendantCountsCache = buildDescendantCounts(tree)
-    const bodyIds = this.host.settings.nodeBody ? bodyIndicators(tree) : new Set<string>()
-    this.bodyIndicatorsCache = bodyIds
     const animated = motionAllowed && nodes.length <= MOTION_NODE_LIMIT
     this.canvas.setAnimated(animated)
     this.boxes = boxes
@@ -1240,7 +1372,7 @@ export class MindmapView extends ItemView {
     })
   }
 
-  private layoutOptions(forExport = false): LayoutOptions {
+  private layoutOptions(forExport = false, bodyIds: ReadonlySet<string> = this.bodyIndicatorsCache): LayoutOptions {
     const font = this.currentFont()
     return {
       ...DEFAULT_LAYOUT,
@@ -1254,8 +1386,10 @@ export class MindmapView extends ItemView {
           : node.kind === 'heading'
             ? (this.headingFonts[node.depth - 1] ?? font)
             : font
-        const box = measureNode(node.text, spec, this.session?.node === node)
-        return !forExport && this.host.settings.nodeBody && node.depth > 0 ? { ...box, w: box.w + 16 } : box
+        const box = measureNode(node.text, spec, this.session?.node === node, node.depth === 0)
+        return !forExport && this.host.settings.nodeBody && node.depth > 0 && bodyIds.has(node.id)
+          ? { ...box, w: box.w + BODY_ICON_EXTRA_W }
+          : box
       },
     }
   }
@@ -1263,17 +1397,18 @@ export class MindmapView extends ItemView {
   private currentFont(): FontSpec {
     if (this.font) return this.font
     const font = readFont(this.contentEl, this.style.fontScale)
-    this.contentEl.setCssProps({
+    this.headingFonts = this.style.sizeByHeading ? this.style.headingSizes.map(percent => headingFont(font, percent)) : []
+    const props: Record<string, string> = {
       '--om-font-family': font.family,
       '--om-font-size': `${font.size}px`,
       '--om-line-height': `${font.lineHeight}px`,
       '--om-toggle-size': `${toggleSize(this.style.fontScale)}px`,
-    })
-    this.headingFonts = this.style.sizeByHeading ? this.style.headingSizes.map(percent => headingFont(font, percent)) : []
-    for (const [index, spec] of this.headingFonts.entries()) {
-      this.contentEl.style.setProperty('--om-h' + (index + 1) + '-size', spec.size + 'px')
-      this.contentEl.style.setProperty('--om-h' + (index + 1) + '-line', spec.lineHeight + 'px')
     }
+    for (const [index, spec] of this.headingFonts.entries()) {
+      props[`--om-h${index + 1}-size`] = `${spec.size}px`
+      props[`--om-h${index + 1}-line`] = `${spec.lineHeight}px`
+    }
+    this.contentEl.setCssProps(props)
     this.contentEl.toggleClass('om-heading-sizes', this.style.sizeByHeading)
     this.font = font
     return font
@@ -1346,6 +1481,7 @@ export class MindmapView extends ItemView {
       if (node.depth === 0) return
       this.toggleSelection(id)
       this.nodeRenderer.setSelection(this.selection)
+      this.syncTouchBar()
       this.canvas.focus()
       return
     }
@@ -1357,7 +1493,67 @@ export class MindmapView extends ItemView {
     }
   }
 
+  private readonly onViewportClick = (e: MouseEvent): void => {
+    if (!this.touchMode || this.drag.consumeClick()) return
+    const target = e.target as HTMLElement
+    if (target.closest('.om-node, .om-editor, .om-toolbar, .om-touch-bar, .om-inspector, .om-body-card, .om-canvas-search, .om-focus-bar, .om-zoom-hud')) {
+      return
+    }
+    if (this.selection.size > 0 || this.focusId !== null) {
+      this.setSelection(null)
+      this.nodeRenderer.setSelection(this.selection)
+      this.syncTouchBar()
+    }
+  }
+
+  private readonly onViewportPointerDown = (e: PointerEvent): void => {
+    this.motion.finish()
+    if (e.pointerType === 'touch' && !this.touchMode) {
+      this.touchMode = true
+      this.syncTouchBar()
+    } else if (e.pointerType === 'mouse' && !Platform.isMobile && this.touchMode) {
+      this.touchMode = false
+      this.syncTouchBar()
+    }
+  }
+
+  private ensureBoxVisible(box: Box): void {
+    const reserve = this.kbOffset + (this.touchMode ? 64 : 0)
+    this.canvas.ensureVisible(box, 40, reserve)
+  }
+
+  private syncTouchBar(): void {
+    if (!this.touchBar) return
+    const selected = this.selectedNode()
+    const hiddenByOverlay = Boolean(this.inspector || this.bodyWorkspace?.activeCard)
+    this.touchBar.update({
+      visible: this.touchMode,
+      editing: this.session !== null,
+      locked: this.locked,
+      forcedLock: this.forcedLock,
+      hasFile: this.file !== null,
+      selectedDepth: selected ? selected.depth : null,
+      nodeBodyEnabled: this.host.settings.nodeBody,
+      selectedHasBody: selected ? this.bodyIndicatorsCache.has(selected.id) : false,
+      selectedHasChildren: selected ? selected.children.length > 0 : false,
+      selectedCollapsed: selected ? selected.collapsed : false,
+      hiddenByOverlay,
+    })
+  }
+
+  private revealNodeInFilter(id: string): void {
+    if (this.headingLevel <= 0 || !this.tree) return
+    const node = this.tree.byId.get(id)
+    if (!node) return
+    for (let p = node.parent; p && p.depth > 0; p = p.parent) {
+      this.revealedInFilter.add(p.id)
+      this.manualCollapsed.delete(p.id)
+    }
+    applyHeadingFilter(this.tree, this.headingLevel, this.revealedInFilter, this.manualCollapsed)
+  }
+
   private readonly onDoubleClick = (e: MouseEvent): void => {
+    if (this.touchMode) return
     if ((e.target as HTMLElement).closest('.om-toggle, .om-body-btn')) return
     if (this.editor.active) return
     const id = (e.target as HTMLElement).closest('.om-node')?.getAttribute('data-node-id')
@@ -1527,6 +1723,7 @@ export class MindmapView extends ItemView {
     this.nodeRenderer.setSelection(this.selection)
     this.bodyWorkspace?.followSelection(this.nodeById(id) ?? null)
     this.reveal(id)
+    this.syncTouchBar()
   }
 
   private setSelection(id: string | null): void {
@@ -1585,15 +1782,26 @@ export class MindmapView extends ItemView {
   private readonly onNodeMenu = (event: MouseEvent): void => {
     const target = event.targetNode
     if (this.session || !target?.instanceOf(Element)) return
+    event.preventDefault()
     const id = target.closest<HTMLElement>('.om-node')?.dataset['nodeId']
+    this.openContextMenuAt(event, id)
+  }
+
+  private openTouchMenu(nodeId: string, clientX: number, clientY: number): void {
+    if (this.session) return
+    this.openContextMenuAt({ clientX, clientY }, nodeId)
+  }
+
+  private openContextMenuAt(pos: MenuPosition, id: string | undefined): void {
     if (id && this.tree && this.nodeById(id)) {
       if (!this.selection.has(id)) this.setSelection(id)
       else this.focusId = id
       this.bodyWorkspace?.bumpGeneration()
       this.nodeRenderer.setSelection(this.selection)
+      this.syncTouchBar()
     }
 
-    showCanvasMenu(event, id, {
+    showCanvasMenuAt(pos, id, {
       tree: () => this.tree,
       selection: () => this.selection,
       canEdit: () => this.canEdit(),
@@ -1627,6 +1835,7 @@ export class MindmapView extends ItemView {
       onOpenAsNote: () => {
         if (this.file) void this.host.openAsNote(this.leaf, this.file, this.noteMode)
       },
+      onHistory: dir => { void this.stepHistory(dir) },
     })
   }
 
@@ -1735,6 +1944,11 @@ export class MindmapView extends ItemView {
         .setTitle(t('command.level', level))
         .setChecked(this.headingLevel === level)
         .onClick(() => this.chooseLevel(level)))
+    }
+    const anchor = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect?.()
+    if (anchor && (anchor.width > 0 || anchor.height > 0)) {
+      menu.showAtPosition({ x: Math.round(anchor.left), y: Math.round(anchor.bottom + 4) })
+      return
     }
     menu.showAtMouseEvent(event)
   }
@@ -1944,6 +2158,11 @@ export class MindmapView extends ItemView {
   }
 
   private report(err: unknown): void {
+    if (err instanceof CoreError) {
+      const key = err.code === 'exceeds-h6' ? 'notice.listNodesRequired' : 'notice.pasteStructureError'
+      new Notice(t(key))
+      return
+    }
     const msg = err instanceof Error ? err.message : String(err)
     new Notice(t('notice.operationAborted', msg))
     console.error('[outline-mindmap]', err)
@@ -1991,6 +2210,12 @@ function selectionAfterBatch(tree: MindTree, ids: string[]): string | null {
     candidate = selectionAfterRemoval(tree, candidate)
   }
   return candidate
+}
+
+function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false
+  for (const id of a) if (!b.has(id)) return false
+  return true
 }
 
 function arrowToDirection(key: string): NavDirection {

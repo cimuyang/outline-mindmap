@@ -24,6 +24,10 @@ const HIT_TOLERANCE = 12
 const DRAG_THRESHOLD = 4
 const AUTO_PAN_MARGIN = 48
 const AUTO_PAN_MAX_SPEED = 14
+const TOUCH_DRAG_HOLD_MS = 280
+const TOUCH_MENU_HOLD_MS = 520
+const TOUCH_SLOP = 10
+const TOUCH_DRAG_OFFSET_Y = 24
 
 function rectDistance(box: Box, x: number, y: number): number {
   const dx = Math.max(box.x - x, 0, x - (box.x + box.w))
@@ -119,6 +123,9 @@ export interface DragHooks {
   boxes: () => LayoutResult
   order: () => readonly string[]
   enabled: () => boolean
+  touchHoldMs?: number
+  onTouchDragStart?: () => void
+  onTouchLongPress?: (nodeId: string, clientX: number, clientY: number) => void
   onDrop: (dragId: string, result: DropResult) => void
   onVisual: (dragging: ReadonlySet<string>, into: string | null) => void
 }
@@ -133,10 +140,15 @@ export class DragController {
   private draggingIds: ReadonlySet<string> = new Set()
   private startX = 0
   private startY = 0
+  private isTouch = false
+  private touchMovedAfterLift = false
+  private holdTimer: number | null = null
+  private menuTimer: number | null = null
   private rect: DOMRect | null = null
   private target: DropTarget = { id: null, zone: 'into' }
   private result: DropResult | null = null
   private dragged = false
+  private suppressClickUntil = 0
   private frame: number | null = null
   private panFrame: number | null = null
   private pending: { x: number; y: number } | null = null
@@ -171,38 +183,118 @@ export class DragController {
 
   cancel(): void {
     this.dragged = false
+    this.suppressClickUntil = 0
     this.reset()
   }
 
   consumeClick(): boolean {
-    const was = this.dragged
+    const was = this.dragged || Date.now() < this.suppressClickUntil
     this.dragged = false
+    this.suppressClickUntil = 0
     return was
   }
 
   private readonly onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || this.pointerId !== null || !this.hooks.enabled()) return
+    if (e.button !== 0 || this.pointerId !== null) return
+    const isTouch = e.pointerType === 'touch'
+    if (!isTouch && !this.hooks.enabled()) return
     const el = (e.target as HTMLElement).closest<HTMLElement>('.om-node')
     if (!el || (e.target as HTMLElement).closest('.om-toggle, .om-body-btn')) return
     const id = el.dataset['nodeId']
     if (!id) return
     const node = this.hooks.tree()?.byId.get(id)
-    if (node && node.depth === 0) return
+    if (!node) return
+    if (!isTouch && node.depth === 0) return
+
+    this.dragged = false
+    this.suppressClickUntil = 0
+
+    if (!isTouch) {
+      this.pointerId = e.pointerId
+      this.candidate = id
+      this.startX = e.clientX
+      this.startY = e.clientY
+      this.isTouch = false
+      return
+    }
+
+    if (node.depth === 0 && !this.hooks.onTouchLongPress) return
+    if (!this.hooks.enabled() && !this.hooks.onTouchLongPress) return
 
     this.pointerId = e.pointerId
     this.candidate = id
     this.startX = e.clientX
     this.startY = e.clientY
+    this.isTouch = true
+    this.touchMovedAfterLift = false
+
+    const win = this.win()
+    const holdMs = this.hooks.touchHoldMs ?? TOUCH_DRAG_HOLD_MS
+    const pointerId = e.pointerId
+
+    if (this.hooks.enabled() && node.depth > 0) {
+      this.holdTimer = win.setTimeout(() => {
+        this.holdTimer = null
+        if (this.pointerId !== pointerId || this.dragId !== null || !this.hooks.enabled()) return
+        this.hooks.onTouchDragStart?.()
+        if (!this.begin()) {
+          this.reset()
+          return
+        }
+        this.hooks.canvas.viewport.classList.add('is-touch-armed')
+        try { win.navigator?.vibrate?.(10) } catch { /* ignore */ }
+        if (this.hooks.onTouchLongPress) {
+          this.menuTimer = win.setTimeout(() => {
+            this.menuTimer = null
+            if (this.pointerId === pointerId && this.dragId === id && !this.touchMovedAfterLift) {
+              this.suppressClickUntil = Date.now() + 600
+              const onLongPress = this.hooks.onTouchLongPress
+              this.reset()
+              onLongPress?.(id, this.startX, this.startY)
+            }
+          }, Math.max(80, TOUCH_MENU_HOLD_MS - holdMs))
+        }
+      }, holdMs)
+    } else if (this.hooks.onTouchLongPress) {
+      this.menuTimer = win.setTimeout(() => {
+        this.menuTimer = null
+        if (this.pointerId === pointerId && this.dragId === null) {
+          this.suppressClickUntil = Date.now() + 600
+          const onLongPress = this.hooks.onTouchLongPress
+          this.reset()
+          onLongPress?.(id, this.startX, this.startY)
+        }
+      }, Math.max(holdMs + 140, 420))
+    }
   }
 
   private readonly onPointerMove = (e: PointerEvent): void => {
     if (this.pointerId !== e.pointerId) return
-    if (!this.dragId) {
-      const moved = Math.abs(e.clientX - this.startX) + Math.abs(e.clientY - this.startY)
-      if (moved < DRAG_THRESHOLD) return
-      if (!this.begin()) return
+    if (this.isTouch) {
+      if (!this.dragId) {
+        if (Math.hypot(e.clientX - this.startX, e.clientY - this.startY) > TOUCH_SLOP) {
+          this.reset()
+        }
+        return
+      }
+      if (!this.touchMovedAfterLift && Math.hypot(e.clientX - this.startX, e.clientY - this.startY) > 8) {
+        this.touchMovedAfterLift = true
+        this.hooks.canvas.viewport.classList.remove('is-touch-armed')
+        this.hooks.canvas.viewport.classList.add('is-touch-dragging')
+        if (this.menuTimer !== null) {
+          this.win().clearTimeout(this.menuTimer)
+          this.menuTimer = null
+        }
+      }
+      this.pending = { x: e.clientX, y: e.clientY - TOUCH_DRAG_OFFSET_Y }
+    } else {
+      if (!this.dragId) {
+        const moved = Math.abs(e.clientX - this.startX) + Math.abs(e.clientY - this.startY)
+        if (moved < DRAG_THRESHOLD) return
+        if (!this.begin()) return
+      }
+      this.pending = { x: e.clientX, y: e.clientY }
     }
-    this.pending = { x: e.clientX, y: e.clientY }
     if (this.frame === null) {
       this.frame = this.win().requestAnimationFrame(() => {
         this.frame = null
@@ -214,7 +306,18 @@ export class DragController {
 
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (this.pointerId !== e.pointerId) return
-    this.pending = { x: e.clientX, y: e.clientY }
+    if (this.isTouch && !this.dragId) {
+      this.reset()
+      return
+    }
+    if (this.isTouch && this.dragId && !this.touchMovedAfterLift && this.hooks.onTouchLongPress) {
+      const id = this.dragId
+      this.dragged = true
+      this.reset()
+      this.hooks.onTouchLongPress(id, e.clientX, e.clientY)
+      return
+    }
+    this.pending = { x: e.clientX, y: this.isTouch ? e.clientY - TOUCH_DRAG_OFFSET_Y : e.clientY }
     this.update()
     const dragId = this.dragId
     const result = this.result
@@ -319,6 +422,14 @@ export class DragController {
 
   private reset(): void {
     const win = this.win()
+    if (this.holdTimer !== null) {
+      win.clearTimeout(this.holdTimer)
+      this.holdTimer = null
+    }
+    if (this.menuTimer !== null) {
+      win.clearTimeout(this.menuTimer)
+      this.menuTimer = null
+    }
     if (this.frame !== null) {
       win.cancelAnimationFrame(this.frame)
       this.frame = null
@@ -332,12 +443,14 @@ export class DragController {
     }
     if (this.dragId) this.hooks.onVisual(this.empty, null)
     const vp = this.hooks.canvas.viewport
-    vp.classList.remove('is-dragging', 'is-drop-invalid', 'is-drop-root')
+    vp.classList.remove('is-dragging', 'is-touch-armed', 'is-touch-dragging', 'is-drop-invalid', 'is-drop-root')
     this.indicator.addClass('is-hidden')
     this.pointerId = null
     this.candidate = null
     this.dragId = null
     this.draggingIds = this.empty
+    this.isTouch = false
+    this.touchMovedAfterLift = false
     this.rect = null
     this.result = null
     this.pending = null

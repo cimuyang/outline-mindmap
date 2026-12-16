@@ -26,6 +26,8 @@ export const PADDING_Y = 6
 const BORDER = 1
 /** 单个节点文字区的最大宽度。超过就换行——否则一条长标题能把布局撑到几千像素。 */
 export const MAX_TEXT_WIDTH = 320
+/** 开启正文卡片且节点存在正文时，右侧为 .om-body-btn 预留的额外宽度（padding-right: 28px vs 基础 12px）。 */
+export const BODY_ICON_EXTRA_W = 16
 /** 空节点也要能点得到。 */
 const MIN_TEXT_WIDTH = 16
 
@@ -294,12 +296,14 @@ function mathWidth(
   return measured * 1.2 + font.size * 2 + explicitWidth
 }
 
-function tokenize(text: string, font: FontSpec, literal: boolean): Token[] {
+function tokenize(text: string, font: FontSpec, literal: boolean, baseBold = false): Token[] {
   const c = context()
   const tokens: Token[] = []
-  const segments: InlineSegment[] = literal ? [{ text, bold: false, italic: false, strike: false, highlight: false, link: false }] : parseInline(text)
+  const segments: InlineSegment[] = literal
+    ? [{ text, bold: baseBold, italic: false, strike: false, highlight: false, link: false }]
+    : parseInline(text)
   for (const seg of segments) {
-    const f = fontOf(seg, font)
+    const f = fontOf({ ...seg, bold: seg.bold || baseBold }, font)
     if (c) c.font = f
     if (seg.math) {
       // MathJax 最终渲染成 nowrap 的行内盒，公式内部的空格不是 CSS 折行机会，
@@ -444,19 +448,19 @@ const CACHE_LIMIT = 8000
 /**
  * 节点的外框尺寸（含内边距）。
  *
- * 宽度向上取整并留 1px 余量：canvas 的测量是亚像素的，DOM 排版也是，
- * 但两者的舍入不一定一致，差半像素就可能多折出一行。
+ * 宽度向上取整并留 2px 余量：canvas 的测量是亚像素的，DOM 排版也是，
+ * 各端（尤其 Android/iOS 字体栅格化）舍入不一定一致，差半像素就可能多折出一行。
  */
-export function measureNode(text: string, font: FontSpec, literal = false): Size {
+export function measureNode(text: string, font: FontSpec, literal = false, bold = false): Size {
   // 换行符做分隔符：字体名和节点文本都不可能含换行，不会出现两个不同键撞成同一串
-  const key = `${literal}:${font.key}\n${text}`
+  const key = `${literal}:${bold}:${font.key}\n${text}`
   const hit = cache.get(key)
   if (hit) return hit
 
-  const tokens = tokenize(text, font, literal)
+  const tokens = tokenize(text, font, literal, bold)
   const { width, height } = wrap(tokens, MAX_TEXT_WIDTH, font.size, font.lineHeight)
   const size: Size = {
-    w: Math.max(MIN_TEXT_WIDTH, Math.ceil(width) + 1) + PADDING_X * 2 + BORDER * 2,
+    w: Math.max(MIN_TEXT_WIDTH, Math.ceil(width) + 2) + PADDING_X * 2 + BORDER * 2,
     h: height + PADDING_Y * 2 + BORDER * 2,
   }
 

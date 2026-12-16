@@ -1,7 +1,12 @@
-import { Menu } from 'obsidian'
+import { Menu, Platform } from 'obsidian'
 import type { MindNode, MindTree } from '../core/types'
 import { t } from '../i18n'
 import { descendantCount } from '../layout'
+
+export interface MenuPosition {
+  clientX: number
+  clientY: number
+}
 
 export interface ContextMenuHooks {
   tree: () => MindTree | null
@@ -33,13 +38,21 @@ export interface ContextMenuHooks {
   onOpenStyle: () => void
   onToggleLock: () => void
   onOpenAsNote: () => void
+  onHistory?: (dir: 'undo' | 'redo') => void
 }
 
-function addSubmenu(item: import('obsidian').MenuItem, event: MouseEvent): Menu {
+function showMenuAt(menu: Menu, pos: MenuPosition): void {
+  if ('preventDefault' in pos) menu.showAtMouseEvent(pos as MouseEvent)
+  else menu.showAtPosition({ x: pos.clientX, y: pos.clientY })
+}
+
+function addSubmenu(item: import('obsidian').MenuItem, pos: MenuPosition): Menu {
   const nested = item as typeof item & { setSubmenu?: () => Menu }
-  const sub = nested.setSubmenu?.() ?? new Menu()
-  if (!nested.setSubmenu) item.onClick(() => sub.showAtMouseEvent(event))
-  return sub
+  const sub = !Platform.isMobile ? nested.setSubmenu?.() : undefined
+  if (sub) return sub
+  const fallback = new Menu()
+  item.onClick(() => fallback.showAtPosition({ x: pos.clientX, y: pos.clientY }))
+  return fallback
 }
 
 function hasCollapsedNodes(tree: MindTree): boolean {
@@ -55,9 +68,17 @@ export function showCanvasMenu(
   nodeId: string | undefined,
   hooks: ContextMenuHooks,
 ): void {
+  event.preventDefault()
+  showCanvasMenuAt(event, nodeId, hooks)
+}
+
+export function showCanvasMenuAt(
+  pos: MenuPosition,
+  nodeId: string | undefined,
+  hooks: ContextMenuHooks,
+): void {
   const tree = hooks.tree()
   if (!tree) return
-  event.preventDefault()
 
   const menu = new Menu()
   const editable = hooks.canEdit()
@@ -73,7 +94,7 @@ export function showCanvasMenu(
 
     menu.addItem(item => {
       item.setTitle(t('menu.newHeadingLevel')).setIcon('heading').setDisabled(!editable)
-      const sub = addSubmenu(item, event)
+      const sub = addSubmenu(item, pos)
       const levelKeys = ['menu.heading1', 'menu.heading2', 'menu.heading3', 'menu.heading4', 'menu.heading5', 'menu.heading6'] as const
       for (let lvl = 1; lvl <= 6; lvl++) {
         sub.addItem(entry => entry
@@ -88,6 +109,13 @@ export function showCanvasMenu(
       .setDisabled(!editable)
       .onClick(() => hooks.onClipboard('v')))
 
+    if (editable && hooks.onHistory) {
+      const onHistory = hooks.onHistory
+      menu.addSeparator()
+      menu.addItem(item => item.setTitle(t('menu.undo')).setIcon('undo-2').onClick(() => onHistory('undo')))
+      menu.addItem(item => item.setTitle(t('menu.redo')).setIcon('redo-2').onClick(() => onHistory('redo')))
+    }
+
     menu.addSeparator()
     menu.addItem(item => item.setTitle(t('tool.fit')).setIcon('maximize').onClick(() => hooks.onFit()))
     const hasCollapsed = hasCollapsedNodes(tree)
@@ -98,7 +126,7 @@ export function showCanvasMenu(
 
     menu.addItem(item => {
       item.setTitle(t('menu.headingRange')).setIcon('layers')
-      const sub = addSubmenu(item, event)
+      const sub = addSubmenu(item, pos)
       sub.addItem(entry => entry
         .setTitle(t('menu.allLevels'))
         .setChecked(hooks.headingLevel() === 0)
@@ -120,7 +148,7 @@ export function showCanvasMenu(
       .setDisabled(hooks.forcedLock())
       .onClick(() => hooks.onToggleLock()))
     menu.addItem(item => item.setTitle(t('menu.openAsNote')).setIcon('file-text').onClick(() => hooks.onOpenAsNote()))
-    menu.showAtMouseEvent(event)
+    showMenuAt(menu, pos)
     return
   }
 
@@ -133,7 +161,7 @@ export function showCanvasMenu(
     menu.addItem(item => item.setTitle(t('menu.cutSelected', count)).setIcon('scissors').setDisabled(!editable).onClick(() => hooks.onClipboard('x')))
     menu.addSeparator()
     menu.addItem(item => item.setTitle(t('menu.deleteSelected', count)).setIcon('trash-2').setDisabled(!editable).onClick(() => hooks.onDeleteSelected()))
-    menu.showAtMouseEvent(event)
+    showMenuAt(menu, pos)
     return
   }
 
@@ -149,7 +177,7 @@ export function showCanvasMenu(
       .onClick(() => hooks.onExpandAll(hasCollapsed)))
     menu.addItem(item => item.setTitle(t('menu.copyNoteTitle')).setIcon('copy').onClick(() => hooks.onCopyTitle(target.text)))
     menu.addItem(item => item.setTitle(t('tool.fit')).setIcon('maximize').onClick(() => hooks.onFit()))
-    menu.showAtMouseEvent(event)
+    showMenuAt(menu, pos)
     return
   }
 
@@ -163,7 +191,7 @@ export function showCanvasMenu(
   if (hooks.listNodesEnabled() || hooks.orderedListNodesEnabled()) {
     menu.addItem(item => {
       item.setTitle(t('menu.addListChild')).setIcon('list').setDisabled(!editable)
-      const sub = addSubmenu(item, event)
+      const sub = addSubmenu(item, pos)
       if (hooks.listNodesEnabled()) {
         sub.addItem(entry => entry.setTitle(t('menu.addUnordered')).onClick(() => hooks.onBeginChild(target.id, '-')))
       }
@@ -176,7 +204,7 @@ export function showCanvasMenu(
   menu.addSeparator()
   menu.addItem(item => {
     item.setTitle(t('menu.moveBranch')).setIcon('arrow-up-down').setDisabled(!editable)
-    const sub = addSubmenu(item, event)
+    const sub = addSubmenu(item, pos)
     for (const [act, key] of [
       ['move-up', 'menu.moveUp'],
       ['move-down', 'menu.moveDown'],
@@ -205,7 +233,7 @@ export function showCanvasMenu(
   menu.addItem(item => item.setTitle(t('menu.cut')).setIcon('scissors').setDisabled(!editable).onClick(() => hooks.onClipboard('x')))
   menu.addItem(item => {
     item.setTitle(t('menu.paste')).setIcon('clipboard-paste').setDisabled(!editable)
-    const sub = addSubmenu(item, event)
+    const sub = addSubmenu(item, pos)
     sub.addItem(entry => entry.setTitle(t('menu.pasteAsChild')).onClick(() => hooks.onClipboard('v', false)))
     sub.addItem(entry => entry.setTitle(t('menu.pasteAsSibling')).onClick(() => hooks.onClipboard('v', true)))
   })
@@ -219,5 +247,5 @@ export function showCanvasMenu(
     .setDisabled(!editable)
     .onClick(() => hooks.onDeleteSelected()))
 
-  menu.showAtMouseEvent(event)
+  showMenuAt(menu, pos)
 }

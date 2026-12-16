@@ -1,4 +1,4 @@
-import { Setting, setIcon } from 'obsidian'
+import { Component, Setting, setIcon } from 'obsidian'
 import { t, type MsgKey } from '../i18n'
 import type { BranchStyle, LayoutDirection } from '../layout/types'
 import {
@@ -11,6 +11,7 @@ import {
   type StyleStore,
 } from '../settings/StyleStore'
 import { headingFont, readFont } from './measure'
+import { bindBottomSheetGrabber } from './sheetGrabber'
 
 export type ExportFormat = 'png' | 'svg' | 'pdf'
 export type ExportBackground = 'map' | 'white' | 'transparent'
@@ -139,7 +140,7 @@ function drawBranchSvg(host: HTMLElement, branch: BranchStyle): void {
  * opens with zero latency, previews continuously on slider drags, auto-commits,
  * keeps a session snapshot for one-click "Undo changes", and supports draggable height on narrow panes.
  */
-export class StyleInspector {
+export class StyleInspector extends Component {
   readonly el: HTMLElement
   private draft: MindmapStyle
   private scope: 'note' | 'global'
@@ -162,6 +163,8 @@ export class StyleInspector {
   private closed = false
 
   constructor(private readonly opts: StyleInspectorOptions) {
+    super()
+    this.load()
     this.initialGlobal = cloneStyle(opts.store.defaults())
     this.initialHasOverride = opts.path !== null && opts.store.hasOverride(opts.path)
     this.initialNote = opts.path !== null ? cloneStyle(opts.store.styleFor(opts.path)) : null
@@ -171,7 +174,7 @@ export class StyleInspector {
     this.el = opts.host.createDiv({ cls: 'om-inspector' })
     this.el.setAttribute('role', 'dialog')
 
-    this.el.addEventListener('keydown', e => {
+    this.registerDomEvent(this.el, 'keydown', e => {
       e.stopPropagation()
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -181,7 +184,21 @@ export class StyleInspector {
 
     // Narrow-viewport bottom sheet drag handle
     const grabber = this.el.createDiv({ cls: 'om-inspector-grabber' })
-    this.bindSheetGrabber(grabber)
+    this.register(bindBottomSheetGrabber({
+      grabber,
+      target: this.el,
+      host: this.opts.host,
+      cssVar: '--om-sheet-height',
+      initialPct: 44,
+      compactPct: 44,
+      expandedPct: 72,
+      toggleThresholdPct: 55,
+      minPct: 16,
+      maxPct: 80,
+      closeBelowPct: 24,
+      allowDblClick: true,
+      onClose: () => this.close(),
+    }))
 
     // Header (Tab switch + close button)
     const header = this.el.createDiv({ cls: 'om-inspector-header' })
@@ -293,34 +310,6 @@ export class StyleInspector {
     syncTabs()
   }
 
-  private bindSheetGrabber(grabber: HTMLElement): void {
-    let sheetPct = 44
-    grabber.addEventListener('dblclick', () => {
-      sheetPct = sheetPct > 55 ? 44 : 72
-      this.el.style.setProperty('--om-sheet-height', `${sheetPct}%`)
-    })
-    grabber.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (e.button !== 0) return
-      const hostRect = this.opts.host.getBoundingClientRect()
-      if (!hostRect.height) return
-      e.preventDefault()
-      grabber.setPointerCapture?.(e.pointerId)
-      const move = (next: PointerEvent) => {
-        const pct = Math.round(((hostRect.bottom - next.clientY) / hostRect.height) * 100)
-        sheetPct = Math.max(30, Math.min(78, pct))
-        this.el.style.setProperty('--om-sheet-height', `${sheetPct}%`)
-      }
-      const end = () => {
-        grabber.removeEventListener('pointermove', move)
-        grabber.removeEventListener('pointerup', end)
-        grabber.removeEventListener('pointercancel', end)
-      }
-      grabber.addEventListener('pointermove', move)
-      grabber.addEventListener('pointerup', end)
-      grabber.addEventListener('pointercancel', end)
-    })
-  }
-
   private syncScopeActions(): void {
     if (!this.inheritBtn) return
     const hasOverride = this.opts.path !== null && this.opts.store.hasOverride(this.opts.path)
@@ -396,13 +385,17 @@ export class StyleInspector {
     this.close()
   }
 
-  close(_unused = false): void {
+  override onunload(): void {
     if (this.closed) return
     this.closed = true
     this.flushPending()
     this.opts.store.clearPreview()
     this.el.remove()
     this.opts.onClose?.()
+  }
+
+  close(_unused = false): void {
+    this.unload()
   }
 
   private renderAppearanceControls(): void {
@@ -642,14 +635,14 @@ export class StyleInspector {
       }
     }
 
-    addColorRow(t('style.background'), this.draft.background ?? '', background => this.commit(true, { background }))
-    addColorRow(t('style.edges'), this.draft.edgeColor ?? '', edgeColor => this.commit(true, { edgeColor }))
+    addColorRow(t('style.background'), this.draft.background ?? '', background => this.commit(background === undefined, { background }))
+    addColorRow(t('style.edges'), this.draft.edgeColor ?? '', edgeColor => this.commit(edgeColor === undefined, { edgeColor }))
     for (let i = 0; i < 6; i++) {
       addColorRow(t('style.level', i + 1), this.draft.levelColors?.[i] ?? '', value => {
         const levelColors = Array.from({ length: 6 }, (_, lvl) => this.draft.levelColors?.[lvl] ?? '')
         levelColors[i] = value ?? ''
         const hasAny = levelColors.some(Boolean)
-        this.commit(true, { levelColors: hasAny ? levelColors : undefined, ...(value ? { colorByLevel: true } : {}) })
+        this.commit(value === undefined, { levelColors: hasAny ? levelColors : undefined, ...(value ? { colorByLevel: true } : {}) })
         if (value) this.colorToggle?.setValue(true)
       })
     }

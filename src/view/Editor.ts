@@ -23,6 +23,7 @@ export interface InlineEditorHooks {
   onInput: (text: string) => void
   onCommit: (text: string, next: CommitNext) => void
   onCancel: () => void
+  isTouch?: () => boolean
 }
 
 /**
@@ -41,6 +42,8 @@ export class InlineEditor {
   private open = false
   /** 自己关自己的过程中会触发 blur，别让它再回头提交一次。 */
   private closing = false
+  private composing = false
+  private inputFrame: number | null = null
 
   constructor(
     layer: HTMLElement,
@@ -55,12 +58,28 @@ export class InlineEditor {
 
     this.input.addEventListener('keydown', this.onKeyDown)
     this.input.addEventListener('input', this.onInput)
+    this.input.addEventListener('compositionstart', this.onCompositionStart)
+    this.input.addEventListener('compositionend', this.onCompositionEnd)
     this.input.addEventListener('blur', this.onBlur)
   }
 
+  private win(): Window | null {
+    return this.input.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null)
+  }
+
+  private cancelInputFrame(): void {
+    if (this.inputFrame !== null) {
+      this.win()?.cancelAnimationFrame?.(this.inputFrame)
+      this.inputFrame = null
+    }
+  }
+
   destroy(): void {
+    this.cancelInputFrame()
     this.input.removeEventListener('keydown', this.onKeyDown)
     this.input.removeEventListener('input', this.onInput)
+    this.input.removeEventListener('compositionstart', this.onCompositionStart)
+    this.input.removeEventListener('compositionend', this.onCompositionEnd)
     this.input.removeEventListener('blur', this.onBlur)
     this.host.remove()
   }
@@ -76,12 +95,25 @@ export class InlineEditor {
   /** 打开编辑框。文字整体选中——F2 之后直接打字就是覆盖，这是重命名最常见的意图。 */
   start(box: Box, text: string, heading = 0): void {
     this.open = true
+    const touch = this.hooks.isTouch?.() ?? false
+    this.input.setAttribute('enterkeyhint', touch ? 'done' : 'enter')
     this.host.dataset.heading = String(heading)
     this.input.textContent = text
     this.place(box)
     this.host.removeClass('is-hidden')
     this.input.focus({ preventScroll: true })
-    this.selectAll()
+    if (touch && text.length > 0) this.caretToEnd()
+    else this.selectAll()
+  }
+
+  commit(next: CommitNext = 'none'): void {
+    if (!this.open) return
+    this.hooks.onCommit(this.text, next)
+  }
+
+  cancel(): void {
+    if (!this.open) return
+    this.hooks.onCancel()
   }
 
   /** 输入导致重排后，把编辑框挪到节点的新位置。 */
@@ -96,6 +128,8 @@ export class InlineEditor {
   /** 关掉编辑框，不触发任何回调。 */
   stop(): void {
     if (!this.open) return
+    this.cancelInputFrame()
+    this.composing = false
     this.closing = true
     this.open = false
     this.host.addClass('is-hidden')
@@ -120,8 +154,8 @@ export class InlineEditor {
     switch (e.key) {
       case 'Enter':
         e.preventDefault()
-        // Shift+Enter = 只确认不再新增，给「改完就停」留一条不用摸鼠标的路
-        this.hooks.onCommit(this.text, e.shiftKey ? 'none' : 'sibling')
+        // Shift+Enter 或触控软键盘回车 = 只确认不再新增
+        this.hooks.onCommit(this.text, e.shiftKey || this.hooks.isTouch?.() ? 'none' : 'sibling')
         break
       case 'Tab':
         e.preventDefault()
@@ -136,7 +170,36 @@ export class InlineEditor {
     }
   }
 
-  private readonly onInput = (): void => {
+  private readonly onCompositionStart = (): void => {
+    this.composing = true
+  }
+
+  private readonly onCompositionEnd = (): void => {
+    this.composing = false
+    this.cancelInputFrame()
+    this.syncCleanInput()
+  }
+
+  private readonly onInput = (e: Event): void => {
+    if (!this.open) return
+    const isComposing = this.composing || (e as InputEvent).isComposing === true
+    if (isComposing) {
+      this.cancelInputFrame()
+      const win = this.win()
+      if (win && typeof win.requestAnimationFrame === 'function') {
+        this.inputFrame = win.requestAnimationFrame(() => {
+          this.inputFrame = null
+          if (this.open) this.hooks.onInput(this.text)
+        })
+      } else {
+        this.hooks.onInput(this.text)
+      }
+      return
+    }
+    this.syncCleanInput()
+  }
+
+  private syncCleanInput(): void {
     if (!this.open) return
     const text = this.text
     // 粘贴进来的换行已经在 text 里被折掉了，DOM 也得跟着改，否则会多出一行高度

@@ -3,14 +3,12 @@
  * Never steals keyboard focus from the canvas.
  */
 
-import { setIcon } from 'obsidian'
+import { Component, setIcon } from 'obsidian'
 import { t, type MsgKey } from '../i18n'
 
 export interface ToolbarHooks {
   fit(): void
-  zoom?(factor: number): void
   expandAll(): void
-  collapseAll?(): void
   foldMenu?(event: MouseEvent): void
   search?(): void
   toggleLock(): void
@@ -34,7 +32,7 @@ const BUTTONS: readonly ButtonSpec[] = [
   { action: 'style', icon: 'palette', label: 'tool.style' },
 ]
 
-export class Toolbar {
+export class Toolbar extends Component {
   readonly el: HTMLElement
   private lock!: HTMLButtonElement
 
@@ -42,6 +40,8 @@ export class Toolbar {
     host: HTMLElement,
     private readonly hooks: ToolbarHooks,
   ) {
+    super()
+    this.load()
     this.el = host.createDiv({ cls: 'om-toolbar' })
     for (const spec of BUTTONS) {
       if (spec.action === 'search' && !hooks.search) continue
@@ -62,14 +62,16 @@ export class Toolbar {
       }
     }
 
-    this.el.addEventListener('pointerdown', this.onPointerDown)
-    this.el.addEventListener('click', this.onClick)
+    this.registerDomEvent(this.el, 'pointerdown', this.onPointerDown)
+    this.registerDomEvent(this.el, 'click', this.onClick)
+  }
+
+  override onunload(): void {
+    this.el.remove()
   }
 
   destroy(): void {
-    this.el.removeEventListener('pointerdown', this.onPointerDown)
-    this.el.removeEventListener('click', this.onClick)
-    this.el.remove()
+    this.unload()
   }
 
   private addButton(spec: ButtonSpec): HTMLElement {
@@ -98,7 +100,7 @@ export class Toolbar {
   }
 
   private readonly onPointerDown = (e: PointerEvent): void => {
-    e.preventDefault()
+    if (e.pointerType !== 'touch') e.preventDefault()
   }
 
   private readonly onClick = (e: MouseEvent): void => {
@@ -114,12 +116,6 @@ export class Toolbar {
         return
       case 'fit':
         this.hooks.fit()
-        break
-      case 'zoom-in':
-        this.hooks.zoom?.(ZOOM_STEP)
-        break
-      case 'zoom-out':
-        this.hooks.zoom?.(1 / ZOOM_STEP)
         break
       case 'expand':
         this.hooks.expandAll()
@@ -147,12 +143,14 @@ export interface ZoomIndicatorHooks {
  * Subtle corner zoom readout with +/- controls for wide panes; auto-hidden on narrow panes
  * and toggleable off in settings for a pure distraction-free canvas.
  */
-export class ZoomIndicator {
+export class ZoomIndicator extends Component {
   readonly el: HTMLElement
   private readonly readout: HTMLButtonElement
   private visible = true
 
   constructor(host: HTMLElement, hooks: ZoomIndicatorHooks) {
+    super()
+    this.load()
     this.el = host.createDiv({ cls: 'om-zoom-hud' })
 
     const outBtn = this.el.createEl('button', { cls: 'om-zoom-btn' })
@@ -172,7 +170,7 @@ export class ZoomIndicator {
     setIcon(inBtn, 'plus')
     inBtn.onclick = () => { hooks.zoom(ZOOM_STEP); hooks.afterAction() }
 
-    this.el.addEventListener('pointerdown', this.onPointerDown)
+    this.registerDomEvent(this.el, 'pointerdown', this.onPointerDown)
   }
 
   setScale(scale: number): void {
@@ -185,12 +183,15 @@ export class ZoomIndicator {
     this.el.toggleClass('is-hidden', !visible)
   }
 
-  destroy(): void {
-    this.el.removeEventListener('pointerdown', this.onPointerDown)
+  override onunload(): void {
     this.el.remove()
   }
 
+  destroy(): void {
+    this.unload()
+  }
+
   private readonly onPointerDown = (e: PointerEvent): void => {
-    e.preventDefault()
+    if (e.pointerType !== 'touch') e.preventDefault()
   }
 }

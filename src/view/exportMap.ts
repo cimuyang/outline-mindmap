@@ -6,10 +6,14 @@ export class ExportSizeError extends Error {}
 
 const SVG = 'http://www.w3.org/2000/svg'
 
-function isLightColor(cssColor: string): boolean {
-  const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(cssColor)
+export function isLightColor(cssColor: string): boolean {
+  const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[\s,/]+([\d.]+))?/i.exec(cssColor)
   if (!m) return false
-  const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const a = m[4] !== undefined ? Math.min(1, Math.max(0, Number(m[4]))) : 1
+  if (a < 0.01) return true
+  const r = Number(m[1]) * a + 255 * (1 - a)
+  const g = Number(m[2]) * a + 255 * (1 - a)
+  const b = Number(m[3]) * a + 255 * (1 - a)
   return (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255 > 0.65
 }
 
@@ -106,8 +110,7 @@ export async function exportMap(
     const box = boxes[index]!
     const style = win.getComputedStyle(node)
     const bx = x(box.left), by = y(box.top), w = box.width / scale, h = box.height / scale
-    const fill = whitePaper && isLightColor(style.backgroundColor) === false && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
-      ? '#f6f8fa' : style.backgroundColor
+    const fill = whitePaper && !isLightColor(style.backgroundColor) ? '#f6f8fa' : style.backgroundColor
     const stroke = whitePaper && isLightColor(style.borderTopColor) ? '#d0d7de' : style.borderTopColor
     element('rect', {
       x: bx, y: by, width: w, height: h, rx: Math.min(parseFloat(style.borderRadius) || 0, h / 2),
@@ -141,7 +144,7 @@ export async function exportMap(
           glyphs.setAttribute('y', String(y(rect.top)))
           glyphs.setAttribute('width', String(rect.width / scale))
           glyphs.setAttribute('height', String(rect.height / scale))
-          glyphs.style.color = ink
+          glyphs.setAttribute('color', ink)
           svg.appendChild(glyphs)
           continue
         }

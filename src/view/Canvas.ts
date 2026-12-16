@@ -140,6 +140,29 @@ export class Canvas {
   }
 
   /**
+   * Brings `box` into comfortable editing scale and upper-viewport position above any soft keyboard.
+   */
+  focusForEdit(box: Box, minScale = 0.95, bottomReserve = 0, yRatio = 0.36): boolean {
+    if (this.width <= 0 || this.height <= 0) return false
+    const next = clamp(Math.max(this.scale, minScale), MIN_SCALE, MAX_SCALE)
+    const changed = next !== this.scale
+    this.scale = next
+    const scaledW = box.w * this.scale
+    const scaledH = box.h * this.scale
+    this.tx = scaledW <= this.width - 32
+      ? centerTranslate(box.x * this.scale, scaledW, this.width)
+      : 16 - box.x * this.scale
+    const availH = Math.max(120, this.height - Math.max(0, bottomReserve))
+    const idealTop = availH * yRatio - scaledH / 2
+    const maxTop = Math.max(56, availH - scaledH - 16)
+    const top = Math.max(56, Math.min(maxTop, idealTop))
+    this.ty = top - box.y * this.scale
+    this.applyNow(true)
+    if (changed) this.hooks.onScaleChange?.(this.scale)
+    return true
+  }
+
+  /**
    * Smoothly pans `box` to the visual sweet spot while strictly preserving current zoom scale.
    * Skips panning completely when `box` is already within the central deadzone to prevent jitter.
    */
@@ -233,8 +256,11 @@ export class Canvas {
     this.viewport.focus({ preventScroll: true })
   }
 
-  ensureVisible(box: Box, margin = FOLLOW_MARGIN): void {
+  ensureVisible(box: Box, margin = FOLLOW_MARGIN, bottomReserve = 0): void {
     if (this.width <= 0 || this.height <= 0) return
+    const effectiveHeight = bottomReserve > 0
+      ? Math.max(margin * 2 + 24, this.height - bottomReserve)
+      : this.height
     const dx = shiftInto(
       box.x * this.scale + this.tx,
       (box.x + box.w) * this.scale + this.tx,
@@ -244,7 +270,7 @@ export class Canvas {
     const dy = shiftInto(
       box.y * this.scale + this.ty,
       (box.y + box.h) * this.scale + this.ty,
-      this.height,
+      effectiveHeight,
       margin,
     )
     if (dx !== 0 || dy !== 0) this.panBy(dx, dy, false)
@@ -284,6 +310,16 @@ export class Canvas {
     this.touchGesture = false
     this.pinchRect = null
     for (const id of ids) this.release(id)
+    this.viewport.removeClass('is-panning')
+  }
+
+  releasePan(): void {
+    if (this.panPointer !== null) {
+      this.release(this.panPointer)
+      this.panPointer = null
+    }
+    this.touchGesture = false
+    this.pinchRect = null
     this.viewport.removeClass('is-panning')
   }
 
@@ -328,12 +364,27 @@ export class Canvas {
         const after = [...this.touches.values()]
         const a = before[0]!, b = before[1]!, c = after[0]!, d = after[1]!
         const distance = Math.hypot(a.x - b.x, a.y - b.y)
-        const next = Math.hypot(c.x - d.x, c.y - d.y)
+        const nextDist = Math.hypot(c.x - d.x, c.y - d.y)
         const rect = this.pinchRect ?? this.viewportRect()
-        if (distance > 0 && next > 0) {
-          this.zoomAt(next / distance, (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top)
+        let scaleChanged = false
+        if (distance > 0 && nextDist > 0) {
+          const factor = nextDist / distance
+          const nextScale = clamp(this.scale * factor, MIN_SCALE, MAX_SCALE)
+          if (nextScale !== this.scale) {
+            const k = nextScale / this.scale
+            const px = (a.x + b.x) / 2 - rect.left
+            const py = (a.y + b.y) / 2 - rect.top
+            this.tx = px - (px - this.tx) * k
+            this.ty = py - (py - this.ty) * k
+            this.scale = nextScale
+            scaleChanged = true
+          }
         }
-        this.panBy((c.x + d.x - a.x - b.x) / 2, (c.y + d.y - a.y - b.y) / 2)
+        this.tx += (c.x + d.x - a.x - b.x) / 2
+        this.ty += (c.y + d.y - a.y - b.y) / 2
+        this.apply()
+        if (scaleChanged) this.hooks.onScaleChange?.(this.scale)
+        this.hooks.onUserChange?.()
         e.preventDefault()
         e.stopPropagation()
         return
@@ -343,6 +394,7 @@ export class Canvas {
     if (e.pointerType === 'touch' && !this.touchGesture) {
       if (Math.hypot(e.clientX - this.startX, e.clientY - this.startY) < 6) return
       this.touchGesture = true
+      this.hooks.onGestureStart?.()
       this.viewport.setPointerCapture(e.pointerId)
       this.viewport.addClass('is-panning')
     }

@@ -41,6 +41,7 @@ export class NodeRenderer {
   private readonly active = new Map<string, Slot>()
   private readonly pool: Slot[] = []
   private dragging: ReadonlySet<string> = new Set()
+  private bodyIds: ReadonlySet<string> = new Set()
   private dropInto: string | null = null
   private incoming: DocumentFragment | null = null
 
@@ -52,7 +53,8 @@ export class NodeRenderer {
     selected: ReadonlySet<string>,
     rootSide: NodeSide = 'right',
     counts?: ReadonlyMap<string, number>,
-  ): void {
+    deferMathFinish = false,
+  ): boolean {
     const keep = new Set<string>()
     let needsMathFinish = false
 
@@ -79,11 +81,10 @@ export class NodeRenderer {
       this.incoming = null
     }
 
-    if (needsMathFinish) {
-      void finishRenderMath().catch((err: unknown) => {
-        console.warn('[outline-mindmap] finishRenderMath failed', err)
-      })
+    if (needsMathFinish && !deferMathFinish) {
+      void finishRenderMath().catch(() => undefined)
     }
+    return needsMathFinish
   }
 
   setDragVisual(dragging: ReadonlySet<string>, into: string | null): void {
@@ -109,6 +110,7 @@ export class NodeRenderer {
   }
 
   setBodyIndicators(ids: ReadonlySet<string>): void {
+    this.bodyIds = ids
     for (const [id, slot] of this.active) {
       const hasBody = ids.has(id)
       if (slot.hasBody !== hasBody) {
@@ -125,6 +127,7 @@ export class NodeRenderer {
     this.pool.length = 0
     this.incoming = null
     this.dragging = new Set()
+    this.bodyIds = new Set()
     this.dropInto = null
   }
 
@@ -273,6 +276,12 @@ export class NodeRenderer {
     if (slot.selected !== selected) {
       slot.el.classList.toggle('is-selected', selected)
       slot.selected = selected
+    }
+
+    const hasBody = this.bodyIds.has(node.id)
+    if (slot.hasBody !== hasBody) {
+      slot.el.toggleClass('has-body', hasBody)
+      slot.hasBody = hasBody
     }
 
     const dragging = this.dragging.has(node.id)
