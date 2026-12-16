@@ -60,6 +60,17 @@ export class OpenAsStore {
     return changed
   }
 
+  pruneMissing(existingPaths: ReadonlySet<string>): boolean {
+    let changed = false
+    for (const key of Object.keys(this.data)) {
+      if (existingPaths.has(key)) continue
+      delete this.data[key]
+      changed = true
+    }
+    if (changed) this.persist()
+    return changed
+  }
+
   toData(): OpenAsData {
     return this.data
   }

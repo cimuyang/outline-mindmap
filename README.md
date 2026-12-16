@@ -37,7 +37,7 @@ No proprietary syntax. No hidden markers cluttering your files.
   Press `Mod + F` (or click the search button) to search headings, list items, and collapsed branches right on the canvas. Use **Focus selected branch** to hoist any subtree with Finder-style breadcrumbs, and press `Esc` to return smoothly.
 
 - **Refined Body Cards**  
-  A crisp monochrome document button is integrated cleanly into each node (subtle and permanent when body text exists; gently fading in on hover or selection when empty). Choose **Floating card** or **Docked panel** as the default opening mode, keep multiple cards open to compare sections, or dock a panel that follows your selection.
+  A crisp monochrome document button lives inside each node—only nodes with body text reserve icon width (preventing unwanted wrapping on mobile), while empty nodes reveal the button gently on desktop hover. Choose **Floating card** or **Docked panel** by default, keep multiple cards side by side, or use the draggable mobile bottom sheet with keyboard avoidance.
 
 - **Instant-apply Appearance Inspector & crisp export**  
   Non-blocking floating inspector (and a compact, draggable bottom sheet on narrow sidebars) with live visual previews for 3 layout directions, 4 node shapes (including frameless **Text**), 3 connector styles, 4 color palettes, level-based and custom colors, spacing presets (**Compact** / **Comfortable** / **Spacious**), and **H1–H6** size presets (**Refined** / **Standard** / **Presentation**). Every tweak applies immediately with one-click **Undo changes** and **Reset defaults**, plus **PNG, SVG, or PDF** export.
@@ -46,7 +46,7 @@ No proprietary syntax. No hidden markers cluttering your files.
   Streamlined 5-action top toolbar that adapts cleanly beside focus breadcrumbs and in-canvas search without overlapping on narrow panes, plus a toggleable corner zoom readout (`- 100% +`). Collapsed branches show descendant count badges (`99+` cap), and dragging near viewport edges auto-pans smoothly.
 
 - **Built for 1,000-node outlines, desktop & mobile**  
-  Powered by offscreen text measurement, DOM node pooling, CSS-masked buttons (zero extra SVG bloat), single-path SVG connectors, and adaptive viewport culling above 400 visible nodes. Full touch support with two-finger pan and pinch-to-zoom, plus automatic read-only locking when a note is in Reading view.
+  Powered by offscreen text measurement, DOM node pooling, CSS-masked buttons (zero extra SVG bloat), single-path SVG connectors, and adaptive viewport culling above 400 visible nodes. Refined touch support with single-finger canvas panning anywhere, pinch-to-zoom, long-press lift-to-drag, an adaptive bottom action pill, soft-keyboard avoidance, and configurable default read-only locking (on for mobile by default).
 
 <details>
 <summary>View interface & feature overview screenshot</summary>
@@ -54,7 +54,7 @@ No proprietary syntax. No hidden markers cluttering your files.
 
 ![Outline Mindmap interface and feature overview](demo1.png)
 
-*Note: The overview image and demo above were captured on an earlier release; v1.3.13 adds the Floating Table of Contents (in-place blooming rail, 4 presets, live mindmap color sync, level slider, and Minimalist directory mode), building on v1.3.12’s cursor following, Level-0 Note Root, Spotlight search, Focus Mode, and instant-apply inspector.*
+*Note: The overview image and demo above were captured on an earlier release; v1.3.14’s mobile touch overhaul, default locking, and mobile Floating TOC/Body Card polish—along with v1.3.13’s Floating TOC and v1.3.12’s features—are described below.*
 
 </details>
 
@@ -119,14 +119,15 @@ Once the plugin is enabled, get into flow in under a minute:
 
 | Action | How |
 | --- | --- |
-| **Pan & zoom** | Drag empty space or scroll to pan; `Mod + Wheel` zooms at the cursor. Two-finger pan and pinch-zoom on touch screens. Wide panes also show a subtle `- 100% +` corner indicator (click `%` to reset to `100%`; toggleable in settings). |
+| **Pan & zoom** | Drag empty space or scroll to pan; `Mod + Wheel` zooms at the cursor. Single-finger panning anywhere (without accidental node drags) and pinch-zoom on touch screens. Wide panes also show a subtle `- 100% +` corner indicator (click `%` to reset to `100%`; toggleable in settings). |
 | **Arrow navigation** | `↑` / `↓` move between siblings; `←` / `→` adapt to each branch’s growth direction to step into children or collapse/return to parent. |
 | **Create nodes** | `Enter` adds a sibling; `Tab` adds a child; double-click empty canvas space for a new H1 root, or right-click empty canvas → **New heading by level (`H1–H6`)**. |
 | **Rename & cancel** | Double-click a node or press `F2` to edit its raw Markdown title. `Enter` / `Tab` while typing commits and creates the next node; `Shift + Enter` finishes; `Esc` cancels cleanly. |
 | **Drag with auto-pan** | Drop onto top/bottom edges to reorder, center to nest as child, or empty canvas to make a root (edge dragging smoothly auto-pans large maps). Crossing level 6 converts seamlessly between headings and lists. |
 | **Collapsed badges** | Collapsed parent nodes display a descendant count badge (`1`–`99+`) directly on the toggle pill so large folded branches remain informative at a glance. |
 | **Clipboard & menus** | `Mod + Click` selects multiple nodes. `Mod + C` / `Mod + X` copies or cuts complete Markdown branches; `Mod + V` pastes as child, `Mod + Shift + V` as sibling (auto-rebasing internal links). Context menus adapt cleanly for blank canvas, Level-0 root, single nodes, and multi-select. |
-| **Read-only lock & atomic undo** | Click the toolbar lock to lock per note (Reading view auto-locks map edits while preserving navigation). `Mod + Z` / `Mod + Shift + Z` (`Mod + Y`) provide single-step undo/redo even in standalone map tabs. |
+| **Mobile touch editing** | Selecting a node on touch devices reveals a bottom action pill (**Edit**, **Child**, **Sibling**, **Body**/**Focus**, **Fold/Unfold**, and **More**; or one-tap **Unlock**, **Body**, **Focus**, and **Fold/Unfold** when locked). Long-press a node to lift-drag or open its menu; editing auto-zooms the node into the upper viewport above the virtual keyboard. |
+| **Read-only lock & atomic undo** | Click the toolbar lock to lock per note (desktop Reading view auto-locks edits while mobile always allows manual unlocking), or configure **Lock mindmaps by default** (**Off** / **Mobile only** / **Always on**). `Mod + Z` / `Mod + Shift + Z` (`Mod + Y`) provide single-step undo/redo even in standalone map tabs. |
 
 ### Floating Table of Contents
 
@@ -143,9 +144,9 @@ Once the plugin is enabled, get into flow in under a minute:
 
 ### Body Cards
 
-- **Enable & open**: Turn on **Body cards → Enable node body cards** in settings. Nodes with existing body text display a quiet monochrome document button (`opacity` increases on hover/selection); empty nodes reveal the button gently on hover or selection. Click it, right-click → **Show or edit body**, or run the command.
+- **Enable & open**: Turn on **Body cards → Enable node body cards** in settings. Nodes with body text show a quiet monochrome document button with on-demand spacing; empty nodes reserve no extra width and gently reveal the button on desktop hover (hidden on touch/locked views). Open via the button, the mobile action pill, context menu, or command.
 - **Configurable default mode**: Choose whether cards open as a **Floating card** or **Docked panel** by default under **Body cards → Default opening mode**.
-- **Safe editing & multi-card comparison**: Toggle between Markdown editing and live rendered preview. Pause or blur auto-saves cleanly (`Mod + S` saves now, `Esc` flushes and closes); external conflicts preserve local drafts safely. Use **Keep card open** for side-by-side comparison, or **Dock panel** for a selection-following side/bottom editor.
+- **Safe editing & multi-card comparison**: Toggle between Markdown editing and rendered preview. Pause or blur auto-saves cleanly (`Mod + S` saves now, `Esc` flushes and closes) while preserving local drafts on conflict. Use **Keep card open** for side-by-side comparison; **Dock panel** docks on the right on desktop and as a draggable, tap-to-resize, pull-to-close bottom sheet on mobile (opening existing bodies in preview mode without popping up the keyboard).
 
 ### Markdown Parsing & Inline Rendering
 
@@ -185,6 +186,7 @@ Once the plugin is enabled, get into flow in under a minute:
 | **Floating table of contents** | Minimalist directory mode | Off by default (softly dimmed when disabled). Hides header buttons, progress bar, and slider for a pure heading list. |
 | **Interaction & hotkeys** | Click node to jump to note | On by default. Clicking a node scrolls and highlights its heading in any visible note. |
 | **Interaction & hotkeys** | Follow note cursor in mindmap | On by default. Keeps current zoom and centers the active branch as the editor cursor moves or Reading view scrolls. |
+| **Interaction & hotkeys** | Lock mindmaps by default | Defaults to **Mobile only** (**Off** / **Mobile only** / **Always on**); supports per-note manual override anytime. |
 | **Interaction & hotkeys** | Show canvas zoom indicator | On by default. Displays a subtle `- 100% +` readout in the bottom-left corner on wide panes. |
 | **Interaction & hotkeys** | Graceful animation | On by default. Animates layout changes smoothly (auto-disabled above 250 nodes or reduced motion). |
 | **Interaction & hotkeys** | Customize hotkeys | Opens Obsidian’s Hotkeys filtered to Outline Mindmap commands. |
@@ -197,6 +199,12 @@ Once the plugin is enabled, get into flow in under a minute:
 
 ## Recent Updates
 
+- **1.3.14** — Mobile touch overhaul & core polish:
+  - **Touch gestures & adaptive action bar**: Single-finger panning anywhere on the canvas, atomic two-finger pinch-zoom & pan, and `280ms` node long-press to lift-drag or open context menus; selecting a node reveals a bottom glass pill (**Edit**, **Child**, **Sibling**, **Body**/**Focus**, **Fold/Unfold**, **More**, or one-tap **Unlock**); inline editing auto-zooms into the upper viewport, avoids the virtual keyboard, and respects IME composition;
+  - **Default lock policy & reliable mobile unlock**: Added **Lock mindmaps by default** (**Off** / **Mobile only** / **Always on**); mobile mindmaps are never hard-locked by background Reading-view tabs and can always be unlocked reliably;
+  - **On-demand Body Card spacing & mobile sheet**: Only nodes with body text reserve icon width—eliminating unintended two-line wrapping on mobile; mobile Body Cards dock as a draggable/pull-to-close bottom sheet and open existing bodies in preview mode without popping up the keyboard;
+  - **Mobile Floating TOC**: Available on narrow phone screens (**Show on mobile**), isolates touch and mouse events so repeated taps always expand cleanly, closes via a non-passthrough backdrop without triggering the keyboard, adds a top utility bar in Minimalist mode, and clears mobile top/bottom bars;
+  - **Fixes & architecture cleanup**: Fixed Focus Mode exports, 400+ node culled exports, async MathJax export timing, semi-transparent fill detection on white PDF export, pooled `has-body` resets, Focus/heading-filtered search, 2-space unordered list nesting, and trailing blank line cleanup on deletion, while unifying sheet grabber logic and aligning UI modules with Obsidian’s `Component` lifecycle and styling APIs.
 - **1.3.13** — Added **Floating Table of Contents** (enabled by default) plus Reading-mode & settings polish:
   - **In-place blooming & fluid physics**: Expands right under your pointer from the edge rail with a session-locked top anchor (zero slider flicker), zero-DOM-churn rail tracking on long notes, scrollbar clearance, and `↩` jump-back anchor;
   - **4 curated styles with real mindmap sync**: **Clean / Rail / Editorial / Mindmap**—where **Mindmap** mirrors each note’s live palette and custom H1–H6 level colors;

@@ -1,6 +1,8 @@
 import {
+  Component,
   MarkdownView,
   Menu,
+  Platform,
   TFile,
   finishRenderMath,
   setIcon,
@@ -54,8 +56,9 @@ const JUMP_LOCK_MS = 450
  * Designed for zero-lag hover response, zero stray tooltips, aligned typography,
  * optional expand-to-level slider, and live appearance customization.
  */
-export class FloatingTocWidget {
+export class FloatingTocWidget extends Component {
   readonly root: HTMLElement
+  private readonly backdrop: HTMLElement
   private readonly rail: HTMLElement
   private readonly railSlider: HTMLElement
   private readonly panel: HTMLElement
@@ -73,6 +76,7 @@ export class FloatingTocWidget {
   private readonly searchBar: HTMLElement
   private readonly searchInput: HTMLInputElement
   private readonly searchCount: HTMLElement
+  private readonly minimalBar: HTMLElement
   private readonly list: HTMLElement
 
   private readonly revealer: NoteRevealer
@@ -103,6 +107,7 @@ export class FloatingTocWidget {
   private stickyOpen = false
   private depthDragging = false
   private listHovering = false
+  private lastPointerTouch = false
   private jumpLockUntil = 0
   private paneWidth = 0
   private lastMaxDepth = 0
@@ -133,6 +138,18 @@ export class FloatingTocWidget {
     }
   }
 
+  private readonly onRootPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      this.lastPointerTouch = true
+    } else if (e.pointerType === 'mouse') {
+      this.lastPointerTouch = false
+    }
+  }
+
+  private readonly onRailPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse') this.lastPointerTouch = false
+  }
+
   private readonly onHostPointerDown = (e: PointerEvent): void => {
     if (this.disposed || this.isInsideRoot(e.target)) return
     this.stickyOpen = false
@@ -147,12 +164,15 @@ export class FloatingTocWidget {
     private readonly view: MarkdownView,
     private readonly hooks: FloatingTocWidgetHooks,
   ) {
+    super()
+    this.load()
     this.revealer = new NoteRevealer(hooks.app)
 
     const host = view.contentEl
     this.root = host.createDiv({ cls: 'om-toc' })
     this.root.setAttribute('role', 'navigation')
 
+    this.backdrop = this.root.createDiv({ cls: 'om-toc-backdrop' })
     this.rail = this.root.createDiv({ cls: 'om-toc-rail' })
     this.railSlider = this.rail.createDiv({ cls: 'om-toc-rail-slider' })
     this.panel = this.root.createDiv({ cls: 'om-toc-panel' })
@@ -202,8 +222,10 @@ export class FloatingTocWidget {
       attr: { type: 'button' },
     })
     setIcon(clearBtn, 'x')
-    clearBtn.addEventListener('pointerdown', e => e.preventDefault())
-    clearBtn.addEventListener('click', () => {
+    this.registerDomEvent(clearBtn, 'pointerdown', e => {
+      if (e.pointerType !== 'touch') e.preventDefault()
+    })
+    this.registerDomEvent(clearBtn, 'click', () => {
       if (this.searchQuery) {
         this.searchQuery = ''
         this.searchInput.value = ''
@@ -212,6 +234,32 @@ export class FloatingTocWidget {
       } else {
         this.closeSearch()
       }
+    })
+
+    this.minimalBar = this.panel.createDiv({ cls: 'om-toc-minimal-bar is-hidden' })
+    const minimalStyleBtn = this.minimalBar.createEl('button', {
+      cls: 'om-toc-minimal-btn',
+      attr: { type: 'button', 'aria-label': t('toc.appearance') },
+    })
+    setIcon(minimalStyleBtn, 'palette')
+    this.registerDomEvent(minimalStyleBtn, 'pointerdown', e => {
+      if (e.pointerType !== 'touch') e.preventDefault()
+    })
+    this.registerDomEvent(minimalStyleBtn, 'click', e => {
+      e.stopPropagation()
+      this.toggleStylePopover()
+    })
+    const minimalCloseBtn = this.minimalBar.createEl('button', {
+      cls: 'om-toc-minimal-btn',
+      attr: { type: 'button', 'aria-label': t('body.close') },
+    })
+    setIcon(minimalCloseBtn, 'x')
+    this.registerDomEvent(minimalCloseBtn, 'pointerdown', e => {
+      if (e.pointerType !== 'touch') e.preventDefault()
+    })
+    this.registerDomEvent(minimalCloseBtn, 'click', e => {
+      e.stopPropagation()
+      this.closeFromTouch()
     })
 
     this.list = this.panel.createDiv({ cls: 'om-toc-list' })
@@ -230,6 +278,14 @@ export class FloatingTocWidget {
 
   private win(): Window {
     return this.root.ownerDocument?.defaultView ?? window
+  }
+
+  private isTouchUi(): boolean {
+    return Platform.isMobile || (this.win().matchMedia?.('(pointer: coarse)')?.matches ?? false)
+  }
+
+  private isTouchInteraction(): boolean {
+    return this.isTouchUi() || this.lastPointerTouch
   }
 
   private isInsideRoot(target: EventTarget | null): boolean {
@@ -261,8 +317,10 @@ export class FloatingTocWidget {
       },
     })
     setIcon(btn, icon)
-    btn.addEventListener('pointerdown', e => e.preventDefault())
-    btn.addEventListener('click', e => {
+    this.registerDomEvent(btn, 'pointerdown', e => {
+      if (e.pointerType !== 'touch') e.preventDefault()
+    })
+    this.registerDomEvent(btn, 'click', e => {
       e.stopPropagation()
       onClick(e)
     })
@@ -270,36 +328,52 @@ export class FloatingTocWidget {
   }
 
   private bindEvents(): void {
-    // Instant expansion on rail hover (in-place blooming under pointer)
-    this.rail.addEventListener('mouseenter', e => {
+    this.registerDomEvent(this.root, 'pointerdown', this.onRootPointerDown, true)
+    this.registerDomEvent(this.rail, 'pointermove', this.onRailPointerMove)
+
+    this.registerDomEvent(this.backdrop, 'pointerdown', e => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    this.registerDomEvent(this.backdrop, 'click', e => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.closeFromTouch()
+    })
+
+    // Instant expansion on rail hover (desktop mouse only; touch never auto-collapses from synthetic hover)
+    this.registerDomEvent(this.rail, 'mouseenter', e => {
+      if (this.isTouchInteraction()) return
       this.cancelCollapseTimer()
       if (this.hooks.settings().trigger === 'hover' && !this.expanded) {
         this.setExpanded(true, e.clientY)
       }
     })
 
-    this.rail.addEventListener('click', e => {
-      if (this.hooks.settings().trigger === 'click' && !this.expanded) {
+    this.registerDomEvent(this.rail, 'click', e => {
+      if ((this.hooks.settings().trigger === 'click' || this.isTouchInteraction()) && !this.expanded) {
         e.stopPropagation()
         this.setExpanded(true, e.clientY)
       }
     })
 
-    this.panel.addEventListener('mouseenter', () => {
+    this.registerDomEvent(this.panel, 'mouseenter', () => {
+      if (this.isTouchInteraction()) return
       this.panelHovering = true
       this.stickyOpen = false
       this.cancelCollapseTimer()
     })
 
-    this.panel.addEventListener('mouseleave', () => {
+    this.registerDomEvent(this.panel, 'mouseleave', () => {
+      if (this.isTouchInteraction()) return
       this.panelHovering = false
       this.scheduleCollapseIfAllowed()
     })
 
-    this.list.addEventListener('mouseenter', () => { this.listHovering = true })
-    this.list.addEventListener('mouseleave', () => { this.listHovering = false })
+    this.registerDomEvent(this.list, 'mouseenter', () => { this.listHovering = true })
+    this.registerDomEvent(this.list, 'mouseleave', () => { this.listHovering = false })
 
-    this.depthInput.addEventListener('pointerdown', e => {
+    this.registerDomEvent(this.depthInput, 'pointerdown', e => {
       e.stopPropagation()
       this.depthDragging = true
       this.cancelCollapseTimer()
@@ -307,20 +381,20 @@ export class FloatingTocWidget {
       win.addEventListener?.('pointerup', this.onDepthPointerUp)
       win.addEventListener?.('pointercancel', this.onDepthPointerUp)
     })
-    this.depthInput.addEventListener('input', () => {
+    this.registerDomEvent(this.depthInput, 'input', () => {
       this.commitDepthInput(false)
     })
-    this.depthInput.addEventListener('change', () => {
+    this.registerDomEvent(this.depthInput, 'change', () => {
       this.commitDepthInput(true)
     })
 
-    this.searchInput.addEventListener('input', () => {
+    this.registerDomEvent(this.searchInput, 'input', () => {
       this.searchSelectedIndex = -1
       this.searchQuery = this.searchInput.value
       this.renderList()
     })
 
-    this.searchInput.addEventListener('keydown', e => {
+    this.registerDomEvent(this.searchInput, 'keydown', e => {
       e.stopPropagation()
       if (e.isComposing) return
       if (e.key === 'Escape') {
@@ -358,12 +432,12 @@ export class FloatingTocWidget {
       }
     })
 
-    this.searchInput.addEventListener('blur', () => {
+    this.registerDomEvent(this.searchInput, 'blur', () => {
       this.scheduleCollapseIfAllowed()
     })
 
     const host = this.view.contentEl
-    host.addEventListener('pointerdown', this.onHostPointerDown)
+    this.registerDomEvent(host, 'pointerdown', this.onHostPointerDown)
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(entries => {
         const w = entries[0]?.contentRect?.width
@@ -371,7 +445,7 @@ export class FloatingTocWidget {
           this.paneWidth = w
           this.syncVisibility()
           this.syncListOverflow()
-          if (this.expanded && this.isPinned()) {
+          if (this.expanded) {
             this.positionPanelForOpen()
           }
         }
@@ -384,12 +458,21 @@ export class FloatingTocWidget {
       this.modeObserver = new MutationObserver(() => {
         this.syncScrollBinding()
       })
-      this.modeObserver.observe(host, {
+      const modeTarget = (this.view as unknown as { containerEl?: HTMLElement }).containerEl ?? host
+      this.modeObserver.observe(modeTarget, {
         attributes: true,
         attributeFilter: ['class', 'data-mode'],
-        childList: true,
+        childList: modeTarget === host,
         subtree: false,
       })
+      if (modeTarget !== host) {
+        this.modeObserver.observe(host, {
+          attributes: true,
+          attributeFilter: ['class', 'data-mode'],
+          childList: true,
+          subtree: false,
+        })
+      }
     }
   }
 
@@ -418,11 +501,13 @@ export class FloatingTocWidget {
     this.root.removeClass('om-scheme-theme', 'om-scheme-blue', 'om-scheme-green', 'om-scheme-warm')
     this.root.addClass(`om-scheme-${style.scheme}`)
     this.root.toggleClass('om-toc-level-colors', style.colorByLevel)
+    const props: Record<string, string> = {}
     for (let i = 0; i < 6; i++) {
       const color = style.levelColors?.[i]
       const rgb = color?.slice(1).match(/../g)?.map(ch => parseInt(ch, 16)).join(', ')
-      this.root.style.setProperty(`--om-toc-custom-level-${i + 1}`, rgb ?? '')
+      props[`--om-toc-custom-level-${i + 1}`] = rgb ?? ''
     }
+    this.root.setCssProps(props)
   }
 
   refreshFromCache(forceRender = false): void {
@@ -527,7 +612,7 @@ export class FloatingTocWidget {
     const containerH = this.root.getBoundingClientRect?.().height || this.root.clientHeight || 0
     const popH = this.stylePopover.el.offsetHeight || 420
     const offset = computePopoverTopOffset(this.lockedPanelTop, popH, containerH)
-    this.stylePopover.el.style.setProperty('--om-toc-pop-top', `${offset}px`)
+    this.stylePopover.el.setCssProps({ '--om-toc-pop-top': `${offset}px` })
   }
 
   closeStylePopover(): void {
@@ -553,7 +638,7 @@ export class FloatingTocWidget {
     this.syncViewportNow()
   }
 
-  destroy(): void {
+  override onunload(): void {
     if (this.disposed) return
     this.disposed = true
     this.cancelCollapseTimer()
@@ -568,7 +653,6 @@ export class FloatingTocWidget {
     const win = this.win()
     win.removeEventListener?.('pointerup', this.onDepthPointerUp)
     win.removeEventListener?.('pointercancel', this.onDepthPointerUp)
-    this.view.contentEl?.removeEventListener?.('pointerdown', this.onHostPointerDown)
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.modeObserver?.disconnect()
@@ -578,6 +662,10 @@ export class FloatingTocWidget {
     this.markElements.clear()
     this.rowElements.clear()
     this.root.remove()
+  }
+
+  destroy(): void {
+    this.unload()
   }
 
   // ── Internal State & Rendering ───────────────────────────────
@@ -612,7 +700,7 @@ export class FloatingTocWidget {
     this.root.dataset['style'] = s.style
     this.root.dataset['pos'] = s.position
     this.root.dataset['density'] = s.density
-    this.root.style.setProperty('--om-toc-width', `${s.width}px`)
+    this.root.setCssProps({ '--om-toc-width': `${s.width}px` })
     this.root.toggleClass('is-wrap', s.wrapText)
     this.root.toggleClass('is-minimal', s.minimalMode)
     this.progressTrack.toggleClass('is-hidden', !s.showProgress)
@@ -654,7 +742,7 @@ export class FloatingTocWidget {
     this.depthInput.value = String(level)
 
     const pct = this.noteMaxLevel > 1 ? ((level - 1) / (this.noteMaxLevel - 1)) * 100 : 100
-    this.depthInput.style.setProperty('--om-toc-depth-pct', `${pct}%`)
+    this.depthInput.setCssProps({ '--om-toc-depth-pct': `${pct}%` })
     this.depthValue.setText(level >= this.noteMaxLevel ? t('toc.depthAll') : t('toc.depthLevel', level))
   }
 
@@ -703,9 +791,11 @@ export class FloatingTocWidget {
       pointerY,
     })
     this.lockedPanelTop = top
-    this.panel.style.setProperty('--om-toc-panel-top', `${top}px`)
-    this.panel.style.setProperty('--om-toc-panel-max-h', `${maxHeight}px`)
-    this.panel.style.setProperty('--om-toc-origin-y', `${originY}px`)
+    this.panel.setCssProps({
+      '--om-toc-panel-top': `${top}px`,
+      '--om-toc-panel-max-h': `${maxHeight}px`,
+      '--om-toc-origin-y': `${originY}px`,
+    })
   }
 
   private setExpanded(on: boolean, pointerClientY?: number): void {
@@ -731,7 +821,15 @@ export class FloatingTocWidget {
     }
   }
 
+  private closeFromTouch(): void {
+    this.stickyOpen = false
+    this.closeStylePopover()
+    if (this.searchOpen) this.closeSearch()
+    this.setExpanded(false)
+  }
+
   private canAutoCollapse(): boolean {
+    if (this.isTouchInteraction()) return false
     return (
       this.hooks.settings().trigger === 'hover' &&
       !this.isPinned() &&
@@ -756,10 +854,14 @@ export class FloatingTocWidget {
 
   private syncVisibility(): void {
     const s = this.hooks.settings()
-    const narrow = s.hideBelowWidth > 0 && this.paneWidth > 0 && this.paneWidth < s.hideBelowWidth
+    const narrow = !Platform.isMobile && s.hideBelowWidth > 0 && this.paneWidth > 0 && this.paneWidth < s.hideBelowWidth
     const tooFew = this.headings.length < s.minHeadings
-    const hidden = !s.enabled || narrow || tooFew
+    const mobileHidden = Platform.isMobile && !s.showOnMobile
+    const hidden = !s.enabled || narrow || tooFew || mobileHidden
+    const compactMobile = Platform.isMobile || (this.paneWidth > 0 && this.paneWidth < 500)
     this.root.toggleClass('is-hidden', hidden)
+    this.root.toggleClass('is-mobile-compact', compactMobile)
+    this.minimalBar.toggleClass('is-hidden', !(s.minimalMode && this.isTouchUi()))
     const inlinePop = this.paneWidth > 0 && this.paneWidth < s.width + 320
     this.root.toggleClass('is-popover-inline', inlinePop)
   }
@@ -808,6 +910,10 @@ export class FloatingTocWidget {
       })
       mark.addEventListener('click', e => {
         e.stopPropagation()
+        if (this.isTouchInteraction()) {
+          if (!this.expanded) this.setExpanded(true, e.clientY)
+          return
+        }
         if (this.hooks.settings().trigger === 'click' && !this.expanded) {
           this.setExpanded(true, e.clientY)
           return
@@ -859,7 +965,7 @@ export class FloatingTocWidget {
           'data-indent': String(h.indent),
         },
       })
-      row.style.setProperty('--om-toc-indent', String(h.indent))
+      row.setCssProps({ '--om-toc-indent': String(h.indent) })
       row.toggleClass('is-match', entry.matched)
       row.toggleClass('is-collapsed', entry.collapsed)
       row.toggleClass('has-children', h.hasChildren)
@@ -981,6 +1087,9 @@ export class FloatingTocWidget {
       align: 'top',
       autoFadeMs: 1600,
     })
+    if (this.isTouchInteraction() && !this.isPinned()) {
+      this.setExpanded(false)
+    }
   }
 
   private returnToAnchor(): void {
@@ -1036,6 +1145,13 @@ export class FloatingTocWidget {
       this.win().setTimeout(() => {
         this.contextMenuOpen = false
       }, 250)
+    }
+    if (this.isTouchInteraction()) {
+      const anchor = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect?.()
+      if (anchor && (anchor.width > 0 || anchor.height > 0)) {
+        menu.showAtPosition({ x: Math.round(anchor.right), y: Math.round(anchor.bottom + 4) })
+        return
+      }
     }
     menu.showAtMouseEvent(event)
   }
@@ -1094,11 +1210,11 @@ export class FloatingTocWidget {
     this.railSlider.toggleClass('is-visible', hasActive)
     if (hasActive) {
       const count = this.markElements.size
-      const pct = count === 1 ? 0 : (activeMarkIndex / count) * 100
-      const heightPct = 100 / count
+      const heightPct = Math.max(10, 100 / count)
+      const pct = count <= 1 ? 0 : (activeMarkIndex / (count - 1)) * (100 - heightPct)
       this.railSlider.setCssProps({
-        '--om-toc-slider-top': `${pct}%`,
-        '--om-toc-slider-height': `${Math.max(10, heightPct)}%`,
+        '--om-toc-slider-top': `${pct.toFixed(2)}%`,
+        '--om-toc-slider-height': `${heightPct.toFixed(2)}%`,
       })
     }
 
@@ -1112,7 +1228,7 @@ export class FloatingTocWidget {
     const pct = Math.round(value * 100)
     if (Math.abs(value - this.progress) < 0.005 && this.percentEl.textContent) return
     this.progress = value
-    this.progressFill.style.transform = `scaleX(${value.toFixed(3)})`
+    this.progressFill.setCssStyles({ transform: `scaleX(${value.toFixed(3)})` })
     this.percentEl.setText(`${pct}%`)
   }
 

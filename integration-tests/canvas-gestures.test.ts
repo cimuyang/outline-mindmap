@@ -14,9 +14,15 @@ function setup(hooks: any = {}) {
     constructor(callback: any) { resize = callback }
     observe() {} disconnect = disconnect
   })
-  vi.stubGlobal('window', { setTimeout, clearTimeout, requestAnimationFrame: (callback: () => void) => {
-    frames.push(callback); return frames.length
-  }, cancelAnimationFrame: vi.fn() })
+  vi.stubGlobal('window', {
+    setTimeout: (...args: any[]) => (globalThis.setTimeout as any)(...args),
+    clearTimeout: (...args: any[]) => (globalThis.clearTimeout as any)(...args),
+    requestAnimationFrame: (callback: () => void) => {
+      frames.push(callback)
+      return frames.length
+    },
+    cancelAnimationFrame: vi.fn(),
+  })
   const host = new FakeElement()
   const canvas = new Canvas(host as any, undefined, hooks)
   const viewport = canvas.viewport as unknown as FakeElement
@@ -120,7 +126,8 @@ describe('touch and mouse interaction', () => {
     expect(started).toHaveBeenCalledTimes(1)
   })
 
-  it.each([false, true])('a second finger cancels a node drag, including a pending candidate (%s)', active => {
+  it.each([false, true])('a second finger cancels a touch node drag, including a pending hold (%s)', active => {
+    vi.useFakeTimers()
     let drag!: DragController
     const s = setup({ onGestureStart: () => drag.cancel() })
     const tree = parse('# A\n# B')
@@ -131,10 +138,14 @@ describe('touch and mouse interaction', () => {
     drag = new DragController(layer as any, {
       canvas: s.canvas, tree: () => tree, order: () => nodes.map(n => n.id),
       boxes: () => new Map(nodes.map((node, i) => [node.id, { x: 100, y: 100 + i * 100, w: 100, h: 50 }])),
-      enabled: () => true, onDrop: drop, onVisual: vi.fn(),
+      enabled: () => true, touchHoldMs: 280, onTouchDragStart: () => s.canvas.releasePan(), onDrop: drop, onVisual: vi.fn(),
     })
     s.send('pointerdown', 1, 100, 100, s.node)
-    if (active) { s.send('pointermove', 1, 120, 100, s.node); expect(drag.active).toBe(true) }
+    if (active) {
+      vi.advanceTimersByTime(280)
+      expect(drag.active).toBe(true)
+      s.send('pointermove', 1, 120, 100, s.node)
+    }
     s.send('pointerdown', 2, 220, 100, s.node)
     expect(drag.active).toBe(false)
     expect((drag as any).pointerId).toBeNull()
@@ -143,6 +154,53 @@ describe('touch and mouse interaction', () => {
     s.send('pointerup', 1, 120, 100, s.node)
     expect(drop).not.toHaveBeenCalled()
     drag.destroy(); s.canvas.destroy()
+    vi.useRealTimers()
+  })
+
+  it('pans canvas immediately on touch swipe over a node, and triggers long-press menu when held stationary', () => {
+    vi.useFakeTimers()
+    let drag!: DragController
+    const longPress = vi.fn()
+    const s = setup({
+      onGestureStart: () => drag.cancel(),
+      panNodes: () => !drag.active,
+    })
+    const tree = parse('# A\n# B')
+    const nodes = tree.root.children
+    s.node.dataset['nodeId'] = nodes[0]!.id
+    const layer = s.node.parent!
+    drag = new DragController(layer as any, {
+      canvas: s.canvas, tree: () => tree, order: () => nodes.map(n => n.id),
+      boxes: () => new Map(nodes.map((node, i) => [node.id, { x: 100, y: 100 + i * 100, w: 100, h: 50 }])),
+      enabled: () => true, touchHoldMs: 280,
+      onTouchDragStart: () => s.canvas.releasePan(),
+      onTouchLongPress: longPress,
+      onDrop: vi.fn(), onVisual: vi.fn(),
+    })
+    // Immediate swipe over node pans canvas instead of dragging node
+    s.send('pointerdown', 1, 100, 100, s.node)
+    s.send('pointermove', 1, 140, 130, s.node)
+    expect(drag.active).toBe(false)
+    expect(s.canvas.snapshot()).toEqual({ scale: 1, x: 360, y: 270 })
+    s.send('pointerup', 1, 140, 130, s.node)
+
+    // Stationary hold fires onTouchLongPress cleanly
+    s.send('pointerdown', 2, 100, 100, s.node)
+    vi.advanceTimersByTime(540)
+    expect(longPress).toHaveBeenCalledWith(nodes[0]!.id, 100, 100)
+    expect(drag.active).toBe(false)
+    drag.destroy(); s.canvas.destroy()
+    vi.useRealTimers()
+  })
+
+  it('pushes editing box above virtual keyboard reserve via ensureVisible', () => {
+    const s = setup()
+    // Viewport is 800x600 centered at (400, 300) -> box at y=450..500 is visible normally,
+    // but hidden if a 300px virtual keyboard occupies the bottom half.
+    s.canvas.ensureVisible({ x: 350, y: 450, w: 100, h: 50 }, 40, 300)
+    const after = s.canvas.snapshot()!
+    expect(after.y).toBeGreaterThan(300)
+    s.canvas.destroy()
   })
 
   it('cleans up a canceled gesture and does not swallow the next deliberate tap', () => {

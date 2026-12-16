@@ -35,7 +35,7 @@ const SHAPES: readonly NodeShape[] = ['rounded', 'pill', 'underline', 'text']
 const SCHEMES: readonly ColorScheme[] = ['theme', 'blue', 'green', 'warm']
 const BRANCHES: readonly BranchStyle[] = ['straight', 'curve', 'elbow']
 
-export const DEFAULT_HEADING_SIZES = [125, 112.5, 106.25, 100, 100, 100] as const
+export const DEFAULT_HEADING_SIZES = [125, 115, 105, 100, 100, 100] as const
 
 export const DEFAULT_STYLE: MindmapStyle = {
   direction: DEFAULT_LAYOUT.direction,
@@ -254,6 +254,17 @@ export class StyleStore {
     return changed
   }
 
+  pruneMissing(existingPaths: ReadonlySet<string>): boolean {
+    let changed = false
+    for (const key of Object.keys(this.data.perFile)) {
+      if (existingPaths.has(key)) continue
+      delete this.data.perFile[key]
+      changed = true
+    }
+    if (changed) this.persist()
+    return changed
+  }
+
   toData(): StyleData {
     return this.data
   }
@@ -267,5 +278,3 @@ export class StyleStore {
     for (const fn of [...this.listeners]) fn()
   }
 }
-
-export const migrated = migratePath

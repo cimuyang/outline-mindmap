@@ -1,5 +1,6 @@
 import {
   MarkdownView,
+  Platform,
   TFile,
   type App,
   type CachedMetadata,
@@ -121,15 +122,28 @@ export function activeViewportState(
     if (threshold !== null) {
       const sections = Array.from(scroller.querySelectorAll<HTMLElement>(SECTION_SELECTOR))
       const cacheHeadings = cache?.headings ?? []
+      let headingCursor = 0
       for (const section of sections) {
         if (section.dataset?.omSourcePath !== file.path) continue
+        const sRect = section.getBoundingClientRect()
+        if (sRect.top > threshold) continue
         const start = Number(section.dataset.omLineStart)
         const end = Number(section.dataset.omLineEnd)
         if (!Number.isInteger(start) || !Number.isInteger(end)) continue
 
-        const sectionHeadings = cacheHeadings.filter(
-          h => h.position.start.line >= start && h.position.start.line <= end,
-        )
+        if (headingCursor > 0 && (cacheHeadings[headingCursor - 1]?.position.start.line ?? -1) >= start) {
+          headingCursor = 0
+        }
+        while (headingCursor < cacheHeadings.length && cacheHeadings[headingCursor]!.position.start.line < start) {
+          headingCursor++
+        }
+        const sectionHeadings: NonNullable<CachedMetadata['headings']> = []
+        let scan = headingCursor
+        while (scan < cacheHeadings.length && cacheHeadings[scan]!.position.start.line <= end) {
+          sectionHeadings.push(cacheHeadings[scan]!)
+          scan++
+        }
+        headingCursor = scan
         if (sectionHeadings.length > 0) {
           const domHeadings = Array.from(section.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'))
             .filter(el => el.closest('.markdown-embed, .internal-embed') === null)
@@ -143,10 +157,7 @@ export function activeViewportState(
             continue
           }
         }
-        const sRect = section.getBoundingClientRect()
-        if (sRect.top <= threshold) {
-          bestLine = Math.max(bestLine, start)
-        }
+        bestLine = Math.max(bestLine, start)
       }
     }
 
@@ -227,7 +238,8 @@ export class NoteRevealer {
 
     const cm = cmOf(view.editor)
     if (cm) {
-      revealAndHighlight(cm, line, align === 'top' ? 'start' : 'center', align === 'top' ? 72 : 0)
+      const topMargin = Platform.isMobile ? 108 : 72
+      revealAndHighlight(cm, line, align === 'top' ? 'start' : 'center', align === 'top' ? topMargin : 0)
       this.highlightedFile = file
       this.highlightedEditor = cm
       this.scheduleFade(options.autoFadeMs, win)
@@ -237,6 +249,7 @@ export class NoteRevealer {
   }
 
   revealEditorLine(file: TFile, editor: Editor, line: number): void {
+    this.clear()
     const cm = cmOf(editor)
     if (!cm) return
     revealAndHighlight(cm, line)

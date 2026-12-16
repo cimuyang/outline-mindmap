@@ -6,7 +6,6 @@
 import {
   FENCE_RE,
   HEADING_RE,
-  INDENT_UNIT,
   LEADING_WS_RE,
   LIST_RE,
   indentColumns,
@@ -65,7 +64,6 @@ function scan(lines: string[], listNodes: boolean, orderedListNodes = false): Ra
 
   let headingDepth: number | null = null
   let listMode: 'none' | 'active' | 'ended' = 'none'
-  let listBaseWidth = 0
   let listContentCol = 0
   const listIndents: number[] = []
   let fence: { marker: string; len: number } | null = null
@@ -115,16 +113,10 @@ function scan(lines: string[], listNodes: boolean, orderedListNodes = false): Ra
       if (enabled) {
         if (listMode === 'ended') continue
         const w = indentColumns(l[1] ?? '')
-        if (listMode === 'none') {
-          listMode = 'active'
-          listBaseWidth = w
-        }
+        if (listMode === 'none') listMode = 'active'
         const contentCol = w + (l[2] ?? '').length + indentColumns(l[3] ?? '')
-        let level = Math.max(0, Math.floor((w - listBaseWidth) / INDENT_UNIT))
-        if (orderedListNodes) {
-          while (listIndents.length && w < listIndents[listIndents.length - 1]!) listIndents.pop()
-          level = listIndents.length
-        }
+        while (listIndents.length && w < listIndents[listIndents.length - 1]!) listIndents.pop()
+        const level = listIndents.length
         nodes.push({
           line: i,
           depth: (headingDepth ?? 0) + 1 + level,
@@ -132,7 +124,7 @@ function scan(lines: string[], listNodes: boolean, orderedListNodes = false): Ra
           text: (l[4] ?? '').trim(),
         })
         listContentCol = contentCol
-        if (orderedListNodes) listIndents.push(contentCol)
+        listIndents.push(contentCol)
         continue
       }
       if (listMode === 'active') continue

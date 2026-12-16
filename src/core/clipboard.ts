@@ -1,7 +1,7 @@
 import { parse, joinLines, listBaseDepthOf } from './parser'
 import { serializeSubtree } from './serializer'
 import { maxDepthDrop } from './tree'
-import type { MindTree, MindNode, ParseOptions, EditPlan } from './types'
+import { CoreError, type MindTree, type MindNode, type ParseOptions, type EditPlan } from './types'
 export function selectedBranches(tree: MindTree, selection: ReadonlySet<string>): MindNode[] {
   return [...selection].map(id => tree.byId.get(id)).filter((node): node is MindNode => !!node)
     .filter(node => { for (let p = node.parent; p; p = p.parent) if (selection.has(p.id)) return false; return true })
@@ -34,7 +34,7 @@ export function pastePlan(tree: MindTree, target: MindNode | null, text: string,
   const lines: string[] = []
   for (const [index, node] of parsed.root.children.entries()) {
     if (!options.listNodes && !options.orderedListNodes && depth + maxDepthDrop(node) > 6)
-      throw new Error('目标位置超过六级标题 / Target exceeds H6')
+      throw new CoreError('exceeds-h6', '目标位置超过六级标题 / Target exceeds H6')
     const list = parent.kind === 'list' || depth > 6
     const kind = list ? 'list' : 'heading'
     const block = serializeSubtree(parsed.lines, node, depth, kind,
@@ -49,6 +49,6 @@ export function pastePlan(tree: MindTree, target: MindNode | null, text: string,
   const inserted = [...output.byId.values()].filter(n => n.titleLine >= at && n.titleLine < at + plan[0]!.lines.length)
   const roots = inserted.filter(n => !n.parent || n.parent.titleLine < at)
   if (roots.length !== parsed.root.children.length || roots.some(n => n.parent?.titleLine !== parent.titleLine))
-    throw new Error('目标位置无法保留分支结构 / Cannot preserve branch structure at this location')
+    throw new CoreError('invalid-paste-structure', '目标位置无法保留分支结构 / Cannot preserve branch structure at this location')
   return plan
 }

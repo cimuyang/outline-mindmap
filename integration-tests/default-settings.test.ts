@@ -11,6 +11,7 @@ describe('new defaults without migrating user choices', () => {
       listNodes: false,
       followCursor: true,
       showZoomIndicator: true,
+      defaultLock: 'mobile',
       floatingToc: {
         enabled: true,
         style: 'clean',
@@ -18,6 +19,7 @@ describe('new defaults without migrating user choices', () => {
         trigger: 'hover',
         showDepthSlider: true,
         minimalMode: false,
+        showOnMobile: true,
         defaultExpandLevel: 0,
       },
     })
@@ -25,11 +27,13 @@ describe('new defaults without migrating user choices', () => {
     const partial = normalizeSettings({
       listNodes: true,
       followCursor: false,
-      floatingToc: { enabled: false, style: 'minimal', position: 'left', showDepthSlider: false, minimalMode: true, defaultExpandLevel: 2 },
+      defaultLock: 'always',
+      floatingToc: { enabled: false, style: 'minimal', position: 'left', showDepthSlider: false, minimalMode: true, showOnMobile: false, defaultExpandLevel: 2 },
       styles: { defaults: { scheme: 'warm' } },
     })
     expect(partial.listNodes).toBe(true)
     expect(partial.followCursor).toBe(false)
+    expect(partial.defaultLock).toBe('always')
     expect(partial.floatingToc).toMatchObject({
       enabled: false,
       style: 'rail',
@@ -37,6 +41,7 @@ describe('new defaults without migrating user choices', () => {
       trigger: 'hover',
       showDepthSlider: false,
       minimalMode: true,
+      showOnMobile: false,
       defaultExpandLevel: 2,
     })
     expect(partial.styles.defaults).toMatchObject({ branch: 'elbow', scheme: 'warm' })

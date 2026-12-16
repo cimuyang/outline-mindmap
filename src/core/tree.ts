@@ -10,7 +10,7 @@
  * 【禁止】import 任何 obsidian API。
  */
 
-import type { EditPlan, MindNode, MindTree, NodeKind, ParseOptions, TextEdit } from './types'
+import { CoreError, type EditPlan, type MindNode, type MindTree, type NodeKind, type ParseOptions, type TextEdit } from './types'
 import { isBlank, isHeadingLine, listBaseDepthOf } from './parser'
 import { indentColumns, LEADING_WS_RE, listMarker, listPrefix } from './syntax'
 import { serializeNode, serializeSubtree } from './serializer'
@@ -151,7 +151,7 @@ export function maxDepthDrop(node: MindNode): number {
  */
 function assertWithinHeadings(newDepth: number, drop: number, listNodes: boolean): void {
   if (!listNodes && newDepth + drop >= 7) {
-    throw new Error(`目标位置深度将达到 ${newDepth + drop}，超过标题的 6 层上限`)
+    throw new CoreError('exceeds-h6', `目标位置深度将达到 ${newDepth + drop}，超过标题的 6 层上限`)
   }
 }
 
@@ -212,10 +212,10 @@ export function insertSibling(
   const ref = mustGet(tree, refId)
   const kind = forcedKind(ref.depth, ref.parent, ref.kind)
   const source = tree.lines[ref.titleLine] ?? ''
-  const orderedPrefix = kind === 'list' && options.orderedListNodes ? listPrefix(source) : ''
-  const line = orderedPrefix === ''
+  const preservedPrefix = kind === 'list' ? listPrefix(source) : ''
+  const line = preservedPrefix === ''
     ? serializeNode(text, ref.depth, kind, listBaseDepthOf(ref))
-    : orderedPrefix + text
+    : preservedPrefix + text
   const insertAt = ref.kind === 'list' && options.orderedListNodes ? listInsertionEnd(tree, ref) : ref.blockEnd
   return [
     {
@@ -320,6 +320,19 @@ export function removeSubtree(tree: MindTree, ids: string[]): EditPlan {
       prev.toLine = Math.max(prev.toLine, to) // 相邻/接壤范围合并，避免产生重叠的 TextEdit
     } else {
       plan.push({ fromLine: from, toLine: to, lines: [] })
+    }
+  }
+  while (plan.length > 0) {
+    const last = plan[plan.length - 1]!
+    const swallowed = swallowLeadingSeparators(tree.lines, last.fromLine, last.toLine)
+    if (swallowed >= last.fromLine) break
+    const prev = plan[plan.length - 2]
+    if (prev && swallowed <= prev.toLine) {
+      prev.toLine = Math.max(prev.toLine, last.toLine)
+      plan.pop()
+    } else {
+      last.fromLine = swallowed
+      break
     }
   }
   return plan
@@ -469,7 +482,7 @@ export function navigate(tree: MindTree, id: string, dir: NavDirection): NavActi
       return first ? { type: 'select', id: first.id } : null
     }
     case 'left': {
-      if (node.children.length > 0 && !node.collapsed) return { type: 'collapse', id: node.id }
+      if (node.children.some(c => !c.viewHidden) && !node.collapsed) return { type: 'collapse', id: node.id }
       return parent && parent.depth > 0 ? { type: 'select', id: parent.id } : null
     }
   }
@@ -485,11 +498,16 @@ export function selectionAfterRemoval(tree: MindTree, id: string): string | null
   const parent = node?.parent
   if (!node || !parent) return null
   const i = indexIn(parent, node)
-  const prev = parent.children[i - 1]
-  if (prev) return prev.id
+  for (let k = i - 1; k >= 0; k--) {
+    const prev = parent.children[k]
+    if (prev && !prev.viewHidden) return prev.id
+  }
   if (parent.depth > 0) return parent.id
-  const next = parent.children[i + 1]
-  return next ? next.id : null
+  for (let k = i + 1; k < parent.children.length; k++) {
+    const next = parent.children[k]
+    if (next && !next.viewHidden) return next.id
+  }
+  return null
 }
 
 /**

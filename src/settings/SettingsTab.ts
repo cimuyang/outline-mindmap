@@ -1,5 +1,5 @@
 /**
- * Plugin settings and clean 4-section SettingsTab.
+ * Plugin settings and clean 5-section SettingsTab.
  * All preferences are stored in plugin data.json; notes are never modified.
  */
 
@@ -16,6 +16,8 @@ import { normalizeOpenAsData, type NoteMode, type OpenAsData } from './OpenAsSto
 import { normalizeViewPreferences, type ViewPreferenceData, type ViewPreferences } from './ViewPreferences'
 import { defaultStyleData, normalizeStyleData, type StyleData, type StyleStore } from './StyleStore'
 
+export type DefaultLockMode = 'off' | 'mobile' | 'always'
+
 export interface MindmapSettings {
   showDocRoot: boolean
   nodeBody: boolean
@@ -23,6 +25,7 @@ export interface MindmapSettings {
   clickToJump: boolean
   followCursor: boolean
   showZoomIndicator: boolean
+  defaultLock: DefaultLockMode
   lockFile: boolean
   mapMode: 'follow' | 'fixed' | 'independent'
   gracefulAnimation: boolean
@@ -44,6 +47,7 @@ export const DEFAULT_SETTINGS: MindmapSettings = {
   clickToJump: true,
   followCursor: true,
   showZoomIndicator: true,
+  defaultLock: 'mobile',
   lockFile: false,
   mapMode: 'fixed',
   gracefulAnimation: true,
@@ -62,6 +66,10 @@ export function normalizeSettings(raw: unknown): MindmapSettings {
   const o = (raw ?? {}) as Record<string, unknown>
   const bool = (key: keyof MindmapSettings, fallback: boolean): boolean =>
     typeof o[key] === 'boolean' ? o[key] : fallback
+  const defaultLock: DefaultLockMode =
+    o['defaultLock'] === 'off' || o['defaultLock'] === 'mobile' || o['defaultLock'] === 'always'
+      ? o['defaultLock']
+      : DEFAULT_SETTINGS.defaultLock
   return {
     showDocRoot: bool('showDocRoot', DEFAULT_SETTINGS.showDocRoot),
     nodeBody: bool('nodeBody', DEFAULT_SETTINGS.nodeBody),
@@ -69,6 +77,7 @@ export function normalizeSettings(raw: unknown): MindmapSettings {
     clickToJump: bool('clickToJump', DEFAULT_SETTINGS.clickToJump),
     followCursor: bool('followCursor', DEFAULT_SETTINGS.followCursor),
     showZoomIndicator: bool('showZoomIndicator', DEFAULT_SETTINGS.showZoomIndicator),
+    defaultLock,
     mapMode: o['mapMode'] === 'follow' || o['mapMode'] === 'fixed' || o['mapMode'] === 'independent'
       ? o['mapMode'] : o['independentMaps'] === true ? 'independent' : 'fixed',
     lockFile: bool('lockFile', DEFAULT_SETTINGS.lockFile),
@@ -92,6 +101,7 @@ export interface MindmapHost {
   readonly preferences: ViewPreferences
   saveSettings(): Promise<void>
   reloadMindmaps(): void
+  refreshViewUi?(): void
   refreshMapMode?(): void
   refreshFloatingToc?(): void
   openAsNote(leaf: WorkspaceLeaf, file: TFile, mode?: NoteMode): Promise<void>
@@ -244,7 +254,24 @@ export class MindmapSettingTab extends PluginSettingTab {
         items: [
           this.toggle('settings.clickToJump', 'settings.clickToJumpDesc', 'clickToJump'),
           this.toggle('settings.followCursor', 'settings.followCursorDesc', 'followCursor'),
-          this.toggle('settings.showZoomIndicator', 'settings.showZoomIndicatorDesc', 'showZoomIndicator', () => this.host.reloadMindmaps()),
+          {
+            name: t('settings.defaultLock'),
+            desc: t('settings.defaultLockDesc'),
+            render: row => {
+              row.addDropdown(dropdown => dropdown
+                .addOption('off', t('settings.defaultLockOff'))
+                .addOption('mobile', t('settings.defaultLockMobile'))
+                .addOption('always', t('settings.defaultLockAlways'))
+                .setValue(s.defaultLock)
+                .onChange(async value => {
+                  if (value !== 'off' && value !== 'mobile' && value !== 'always') return
+                  s.defaultLock = value
+                  this.host.refreshViewUi?.()
+                  await this.host.saveSettings()
+                }))
+            },
+          },
+          this.toggle('settings.showZoomIndicator', 'settings.showZoomIndicatorDesc', 'showZoomIndicator', () => this.host.refreshViewUi?.()),
           this.toggle('settings.gracefulAnimation', 'settings.gracefulAnimationDesc', 'gracefulAnimation'),
           {
             name: t('settings.hotkeys'),

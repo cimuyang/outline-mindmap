@@ -72,3 +72,12 @@ export const DEFAULT_OPTIONS: ParseOptions = {
   strictLineBreak: true,
   listNodes: true,
 }
+
+export type CoreErrorCode = 'exceeds-h6' | 'invalid-paste-structure'
+
+export class CoreError extends Error {
+  constructor(readonly code: CoreErrorCode, message: string) {
+    super(message)
+    this.name = 'CoreError'
+  }
+}

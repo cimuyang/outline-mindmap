@@ -32,6 +32,7 @@ export interface FloatingTocSettings {
   showHeadingBadge: boolean
   showDepthSlider: boolean
   minimalMode: boolean
+  showOnMobile: boolean
   defaultExpandLevel: number
   minHeadings: number
   hideBelowWidth: number
@@ -58,6 +59,7 @@ export const DEFAULT_FLOATING_TOC: FloatingTocSettings = {
   showHeadingBadge: false,
   showDepthSlider: true,
   minimalMode: false,
+  showOnMobile: true,
   defaultExpandLevel: 0,
   minHeadings: 2,
   hideBelowWidth: 460,
@@ -100,6 +102,7 @@ export function normalizeFloatingToc(raw: unknown): FloatingTocSettings {
     showHeadingBadge: typeof o['showHeadingBadge'] === 'boolean' ? o['showHeadingBadge'] : d.showHeadingBadge,
     showDepthSlider: typeof o['showDepthSlider'] === 'boolean' ? o['showDepthSlider'] : d.showDepthSlider,
     minimalMode: typeof o['minimalMode'] === 'boolean' ? o['minimalMode'] : d.minimalMode,
+    showOnMobile: typeof o['showOnMobile'] === 'boolean' ? o['showOnMobile'] : d.showOnMobile,
     defaultExpandLevel: clampInt(
       o['defaultExpandLevel'],
       d.defaultExpandLevel,
@@ -114,8 +117,4 @@ export function normalizeFloatingToc(raw: unknown): FloatingTocSettings {
       FLOATING_TOC_LIMITS.hideBelowWidth.max,
     ),
   }
-}
-
-export function cloneFloatingToc(settings: FloatingTocSettings): FloatingTocSettings {
-  return { ...settings }
 }

@@ -82,9 +82,12 @@ export class FloatingTocManager {
       this.destroyAll()
       return
     }
-    this.syncAll()
-    for (const widget of this.widgets.values()) {
-      widget.refreshSettings()
+    if (this.widgets.size === 0) {
+      this.syncAll()
+    } else {
+      for (const widget of this.widgets.values()) {
+        widget.refreshSettings()
+      }
     }
   }
 

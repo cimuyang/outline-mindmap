@@ -176,7 +176,7 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
       id: 'perf-report',
       name: t('command.perfReport'),
       callback: () => {
-        const view = this.mindmapViews()[0]
+        const view = this.app.workspace.getActiveViewOfType(MindmapView) ?? this.mindmapViews()[0]
         new Notice(view ? view.perfReport() : t('notice.openMindmapFirst'), 12000)
       },
     })
@@ -195,6 +195,18 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
         void navigator.clipboard.writeText(text).catch(() => undefined)
       },
     })
+
+    if (typeof this.app.workspace.onLayoutReady === 'function') {
+      this.app.workspace.onLayoutReady(() => {
+        if (this.disposed || typeof this.app.vault.getMarkdownFiles !== 'function') return
+        const files = this.app.vault.getMarkdownFiles()
+        if (files.length === 0) return
+        const existingPaths = new Set(files.map(f => f.path))
+        this.styles.pruneMissing(existingPaths)
+        this.openAs.pruneMissing(existingPaths)
+        this.preferences.pruneMissing(existingPaths)
+      })
+    }
   }
 
   private mindmapViews(): MindmapView[] {
@@ -217,10 +229,16 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
   }
 
   async saveSettings(): Promise<void> {
-    const snapshot = JSON.parse(JSON.stringify(this.settings)) as MindmapSettings
+    const snapshot = typeof structuredClone === 'function'
+      ? structuredClone(this.settings)
+      : (JSON.parse(JSON.stringify(this.settings)) as MindmapSettings)
     const write = this.settingsWrite.catch(() => {}).then(() => this.saveData(snapshot))
     this.settingsWrite = write
     await write
+  }
+
+  refreshViewUi(): void {
+    for (const view of this.mindmapViews()) view.refreshUi()
   }
 
   refreshMapMode(): void {

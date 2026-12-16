@@ -1,4 +1,4 @@
-import { setIcon } from 'obsidian'
+import { Platform, setIcon } from 'obsidian'
 import { t, type MsgKey } from '../i18n'
 import {
   FLOATING_TOC_LIMITS,
@@ -91,6 +91,7 @@ export class TocStylePopover {
     wrapText: HTMLButtonElement
     showProgress: HTMLButtonElement
     showHeadingBadge: HTMLButtonElement
+    showOnMobile: HTMLButtonElement
   }
 
   constructor(host: HTMLElement, private readonly hooks: TocStylePopoverHooks) {
@@ -144,14 +145,20 @@ export class TocStylePopover {
       position => this.hooks.onChange({ position }, true),
     )
 
+    const triggerOptions: Array<readonly [FloatingTocTrigger, string]> = Platform.isMobile
+      ? [
+          ['click', t('toc.triggerClick')],
+          ['pinned', t('toc.triggerPinned')],
+        ]
+      : [
+          ['hover', t('toc.triggerHover')],
+          ['click', t('toc.triggerClick')],
+          ['pinned', t('toc.triggerPinned')],
+        ]
     this.addSegmented(
       body,
       t('toc.trigger'),
-      [
-        ['hover', t('toc.triggerHover')],
-        ['click', t('toc.triggerClick')],
-        ['pinned', t('toc.triggerPinned')],
-      ] as const,
+      triggerOptions,
       this.triggerBtns,
       trigger => this.hooks.onChange({ trigger }, true),
     )
@@ -227,6 +234,10 @@ export class TocStylePopover {
         this.hooks.onChange({ showHeadingBadge: !this.hooks.settings().showHeadingBadge }, true)
         this.sync()
       }),
+      showOnMobile: this.makePill(pillsRow, t('toc.showOnMobile'), () => {
+        this.hooks.onChange({ showOnMobile: !this.hooks.settings().showOnMobile }, true)
+        this.sync()
+      }),
     }
 
     this.sync()
@@ -246,6 +257,7 @@ export class TocStylePopover {
     this.syncPill(this.pillBtns.wrapText, s.wrapText)
     this.syncPill(this.pillBtns.showProgress, s.showProgress)
     this.syncPill(this.pillBtns.showHeadingBadge, s.showHeadingBadge)
+    this.syncPill(this.pillBtns.showOnMobile, s.showOnMobile)
   }
 
   destroy(): void {

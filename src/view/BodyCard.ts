@@ -1,5 +1,6 @@
-import { Component, MarkdownRenderer, Menu, Notice, setIcon, type App } from 'obsidian'
+import { Component, MarkdownRenderer, Menu, Notice, Platform, setIcon, type App } from 'obsidian'
 import { t } from '../i18n'
+import { bindBottomSheetGrabber } from './sheetGrabber'
 
 export type BodyCardStatus = 'saved' | 'unsaved' | 'saving' | 'synced' | 'conflict' | 'draft'
 
@@ -34,6 +35,8 @@ export class BodyCard extends Component {
   private saved: string
   private timer: number | undefined
   private timerWindow?: Window
+  private draftTimer: number | undefined
+  private draftWindow?: Window
   private running: Promise<boolean> | null = null
   private pendingSince = 0
   private composing = false
@@ -53,7 +56,7 @@ export class BodyCard extends Component {
   get pinned(): boolean { return this._pinned }
 
   constructor(
-    host: HTMLElement,
+    private readonly host: HTMLElement,
     private readonly app: App,
     private readonly path: string,
     title: string,
@@ -61,6 +64,7 @@ export class BodyCard extends Component {
     writable: boolean,
     private readonly hooks: BodyCardHooks,
     draft?: string,
+    startInPreview = false,
   ) {
     super()
     this.saved = text
@@ -68,6 +72,27 @@ export class BodyCard extends Component {
     this.el = host.createDiv({ cls: 'om-body-card' })
     this.el.setAttribute('role', 'region')
     this.el.setAttribute('aria-description', t('body.region'))
+
+    const grabber = this.el.createDiv({ cls: 'om-body-grabber' })
+    this.register(bindBottomSheetGrabber({
+      grabber,
+      target: host,
+      host,
+      cssVar: '--om-panel-height',
+      initialPct: 46,
+      compactPct: 46,
+      expandedPct: 74,
+      toggleThresholdPct: 58,
+      minPct: 20,
+      maxPct: 82,
+      closeBelowPct: 24,
+      enabled: () => this._pinned,
+      onClose: () => { void this.close() },
+      onPointerRegister: cleanup => {
+        this.pointerCleanup?.()
+        this.pointerCleanup = cleanup
+      },
+    }))
 
     const header = this.el.createDiv({ cls: 'om-body-header' })
     this.title = header.createEl('strong', { text: title })
@@ -92,7 +117,7 @@ export class BodyCard extends Component {
     this.input = this.el.createEl('textarea', { cls: 'om-body-input' })
     this.input.setAttribute('aria-label', t('body.label'))
     this.input.value = draft ?? text
-    this.input.hidden = !writable
+    this.input.hidden = !writable || (startInPreview && text.trim().length > 0 && draft === undefined)
     this.preview.hidden = !this.input.hidden
     if (this.editing) {
       setIcon(this.edit, 'book-open')
@@ -118,9 +143,12 @@ export class BodyCard extends Component {
       this.composing = false
       this.schedule()
     })
-    this.registerDomEvent(this.input, 'blur', () => { void this.flush() })
+    this.registerDomEvent(this.input, 'blur', () => {
+      this.flushDraft()
+      void this.flush()
+    })
     this.registerDomEvent(this.input, 'input', () => {
-      hooks.draft(this.dirty ? this.value : null)
+      this.scheduleDraft()
       this.schedule()
     })
     this.registerDomEvent(this.el, 'keydown', event => {
@@ -154,12 +182,14 @@ export class BodyCard extends Component {
       const end = () => {
         header.removeEventListener('pointermove', move)
         header.removeEventListener('pointerup', end)
+        header.removeEventListener('pointercancel', end)
         header.removeEventListener('lostpointercapture', end)
         this.pointerCleanup = null
       }
       this.pointerCleanup = end
       header.addEventListener('pointermove', move)
       header.addEventListener('pointerup', end)
+      header.addEventListener('pointercancel', end)
       header.addEventListener('lostpointercapture', end)
     })
 
@@ -182,9 +212,9 @@ export class BodyCard extends Component {
           if (this._pinned) {
             const narrow = host.clientWidth <= 650
             if (narrow) {
-              host.style.setProperty('--om-panel-height', `${Math.max(180, Math.min(host.clientHeight * 0.7, height + y - next.clientY))}px`)
+              host.setCssProps({ '--om-panel-height': `${Math.max(180, Math.min(host.clientHeight * 0.7, height + y - next.clientY))}px` })
             } else {
-              host.style.setProperty('--om-panel-width', `${Math.max(280, Math.min(host.clientWidth * 0.7, width + x - next.clientX))}px`)
+              host.setCssProps({ '--om-panel-width': `${Math.max(280, Math.min(host.clientWidth * 0.7, width + x - next.clientX))}px` })
             }
             return
           }
@@ -192,28 +222,30 @@ export class BodyCard extends Component {
           const dy = next.clientY - y
           const minW = Math.min(280, host.clientWidth)
           const minH = Math.min(220, host.clientHeight)
-          if (edge.includes('e')) this.el.style.width = Math.max(minW, Math.min(host.clientWidth - left, width + dx)) + 'px'
-          if (edge.includes('s')) this.el.style.height = Math.max(minH, Math.min(host.clientHeight - top, height + dy)) + 'px'
+          if (edge.includes('e')) this.el.setCssStyles({ width: `${Math.max(minW, Math.min(host.clientWidth - left, width + dx))}px` })
+          if (edge.includes('s')) this.el.setCssStyles({ height: `${Math.max(minH, Math.min(host.clientHeight - top, height + dy))}px` })
           if (edge.includes('w')) {
             const w = Math.max(minW, Math.min(left + width, width - dx))
-            this.el.style.width = w + 'px'
-            this.el.setCssProps({ '--om-card-left': left + width - w + 'px' })
+            this.el.setCssStyles({ width: `${w}px` })
+            this.el.setCssProps({ '--om-card-left': `${left + width - w}px` })
           }
           if (edge.includes('n')) {
             const h = Math.max(minH, Math.min(top + height, height - dy))
-            this.el.style.height = h + 'px'
-            this.el.setCssProps({ '--om-card-top': top + height - h + 'px' })
+            this.el.setCssStyles({ height: `${h}px` })
+            this.el.setCssProps({ '--om-card-top': `${top + height - h}px` })
           }
         }
         const end = () => {
           grip.removeEventListener('pointermove', move)
           grip.removeEventListener('pointerup', end)
+          grip.removeEventListener('pointercancel', end)
           grip.removeEventListener('lostpointercapture', end)
           this.pointerCleanup = null
         }
         this.pointerCleanup = end
         grip.addEventListener('pointermove', move)
         grip.addEventListener('pointerup', end)
+        grip.addEventListener('pointercancel', end)
         grip.addEventListener('lostpointercapture', end)
       })
     }
@@ -228,17 +260,20 @@ export class BodyCard extends Component {
       .setTitle(t('body.keep'))
       .setChecked(this._retained)
       .onClick(() => this.setRetained(!this._retained)))
-    menu.addItem(item => item
-      .setTitle(t('body.dock'))
-      .setChecked(this._pinned)
-      .onClick(() => this.setPinned(!this._pinned)))
+    const isNarrow = Platform.isMobile || (this.host.clientWidth > 0 && this.host.clientWidth <= 650)
+    if (!isNarrow) {
+      menu.addItem(item => item
+        .setTitle(t('body.dock'))
+        .setChecked(this._pinned)
+        .onClick(() => this.setPinned(!this._pinned)))
+    }
     const rect = this.more.getBoundingClientRect()
     menu.showAtPosition({ x: rect.right, y: rect.bottom })
   }
 
   private async close(): Promise<void> {
     await this.flush()
-    if (this.dirty) this.hooks.draft(this.value)
+    this.flushDraft()
     this.hooks.close()
   }
 
@@ -290,8 +325,23 @@ export class BodyCard extends Component {
     this.timerWindow?.clearTimeout(this.timer)
     this.conflict = true
     this.footer.hidden = false
-    if (this.dirty) this.hooks.draft(this.value)
+    this.flushDraft()
     this.setStatus('conflict')
+  }
+
+  private scheduleDraft(): void {
+    this.draftWindow?.clearTimeout(this.draftTimer)
+    this.draftWindow = this.el.ownerDocument.defaultView ?? window
+    this.draftTimer = this.draftWindow.setTimeout(() => {
+      this.draftTimer = undefined
+      this.hooks.draft(this.dirty ? this.value : null)
+    }, 300)
+  }
+
+  private flushDraft(): void {
+    this.draftWindow?.clearTimeout(this.draftTimer)
+    this.draftTimer = undefined
+    this.hooks.draft(this.dirty ? this.value : null)
   }
 
   private setStatus(status: BodyCardStatus): void {
@@ -377,6 +427,7 @@ export class BodyCard extends Component {
     this.disposed = true
     this.generation++
     this.timerWindow?.clearTimeout(this.timer)
+    this.draftWindow?.clearTimeout(this.draftTimer)
     this.pointerCleanup?.()
     this.pointerCleanup = null
     if (this.dirty) this.hooks.draft(this.value)

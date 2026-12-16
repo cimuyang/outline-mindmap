@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { MAX_TEXT_WIDTH, PADDING_X, measureNode, type FontSpec } from '../view/measure'
+import { BODY_ICON_EXTRA_W, MAX_TEXT_WIDTH, PADDING_X, measureNode, type FontSpec } from '../view/measure'
 
 const FONT: FontSpec = {
   family: 'sans-serif',
@@ -77,5 +77,32 @@ describe('measureNode：行内公式', () => {
     // Obsidian 1.13.7 的 MathJax 会让三行矩阵的伸缩括号比旧估算再高约 8px。
     // 86px 是 GUI 实测不裁切所需的最小节点高度（16px 字号、23px 行高）。
     expect(matrix.h).toBeGreaterThanOrEqual(86)
+  })
+
+  it('导出 BODY_ICON_EXTRA_W 为 16，并支持 bold 文档根节点独立缓存与字重测量', () => {
+    expect(BODY_ICON_EXTRA_W).toBe(16)
+    const seenFonts: string[] = []
+    vi.stubGlobal('createEl', () => ({
+      getContext: () => ({
+        set font(value: string) { seenFonts.push(value) },
+        measureText: (txt: string) => ({ width: txt.length * 10 }),
+      }),
+    }))
+    try {
+      const uniqueFont: FontSpec = {
+        family: 'sans-serif',
+        size: 16,
+        lineHeight: 23,
+        key: '16|sans-serif|bold-test',
+      }
+      const normal = measureNode('SampleTitle', uniqueFont, false, false)
+      const bold = measureNode('SampleTitle', uniqueFont, false, true)
+      expect(normal.w).toBeGreaterThan(0)
+      expect(bold.w).toBeGreaterThan(0)
+      expect(seenFonts.some(f => f.startsWith('normal 16px'))).toBe(true)
+      expect(seenFonts.some(f => f.startsWith('600 16px'))).toBe(true)
+    } finally {
+      vi.stubGlobal('createEl', () => ({ getContext: () => null }))
+    }
   })
 })

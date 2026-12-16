@@ -237,8 +237,8 @@ describe('view preferences and toolbar integration', () => {
 
   it('replaces layout with an accessible lock button and disables unlocking in Reading mode', () => {
     const host = new FakeElement(), toggle = vi.fn()
-    const toolbar = new Toolbar(host as any, { fit: vi.fn(), zoom: vi.fn(), expandAll: vi.fn(),
-      collapseAll: vi.fn(), openStyle: vi.fn(), afterAction: vi.fn(), toggleLock: toggle })
+    const toolbar = new Toolbar(host as any, { fit: vi.fn(), expandAll: vi.fn(),
+      openStyle: vi.fn(), afterAction: vi.fn(), toggleLock: toggle })
     const buttons = findByClass(host, 'om-tool')
     expect(buttons.map(button => button.dataset['action'])).toEqual(['fit', 'expand', 'lock', 'style'])
     const lock: any = buttons.find(button => button.dataset['action'] === 'lock')!
