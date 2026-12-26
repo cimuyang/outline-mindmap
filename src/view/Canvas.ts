@@ -4,7 +4,13 @@
  */
 
 import type { Box } from '../layout/types'
-import { normalizeViewport, type ViewportState } from '../settings/ViewPreferences'
+import {
+  DEFAULT_WHEEL_BINDINGS,
+  normalizeViewport,
+  type ViewportState,
+  type WheelBindings,
+} from '../settings/ViewPreferences'
+import { safeReleasePointerCapture, safeSetPointerCapture } from './pointerCapture'
 
 interface CanvasHooks {
   onUserChange?(): void
@@ -12,16 +18,42 @@ interface CanvasHooks {
   panNodes?(): boolean
   onScaleChange?(scale: number): void
   onTransform?(): void
+  wheelBindings?(): WheelBindings
+}
+
+export interface CanvasInsets {
+  top?: number
+  bottom?: number
+  left?: number
+  right?: number
 }
 
 interface Point { x: number; y: number }
+interface VelocitySample { x: number; y: number; t: number }
 
 const MIN_SCALE = 0.15
 const MAX_SCALE = 4
 const FIT_PADDING = 40
 const MAX_FIT_SCALE = 1
 const FOLLOW_MARGIN = 40
-const MOVE_MS = 180
+const MOVE_MS = 220
+const MOVE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const VELOCITY_WINDOW_MS = 90
+const INERTIA_MIN_SPEED = 0.28
+const INERTIA_STOP_SPEED = 0.04
+const INERTIA_FRICTION = 0.92
+const WHEEL_LINE_PX = 20
+const TOUCH_PAN_SLOP = 10
+const EDGE_SWIPE_GUARD = 24
+
+export function normalizeWheelDelta(
+  e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'>,
+  viewportHeight: number,
+): { dx: number; dy: number } {
+  const mode = e.deltaMode ?? 0
+  const mult = mode === 1 ? WHEEL_LINE_PX : mode === 2 ? Math.max(120, viewportHeight * 0.85) : 1
+  return { dx: (e.deltaX || 0) * mult, dy: (e.deltaY || 0) * mult }
+}
 
 export class Canvas {
   readonly viewport: HTMLElement
@@ -45,9 +77,14 @@ export class Canvas {
   private hiddenCenter: ViewportState | undefined
   private readonly observer: ResizeObserver
   private frame: number | null = null
+  private inertiaFrame: number | null = null
   private animated = false
   private transition = ''
   private settleTimer: number | undefined
+  private wheelRect: DOMRect | null = null
+  private readonly touchSamples: VelocitySample[] = []
+  private willChangeActive = false
+  private blockDrawerSwipe = false
 
   constructor(host: HTMLElement, private readonly onResize?: () => void, private readonly hooks: CanvasHooks = {}) {
     this.viewport = host.createDiv({ cls: 'om-viewport' })
@@ -79,16 +116,41 @@ export class Canvas {
     this.viewport.addEventListener('click', this.onClick, true)
     this.viewport.addEventListener('dblclick', this.onClick, true)
     this.viewport.addEventListener('wheel', this.onWheel, { passive: false })
+    this.viewport.addEventListener('touchstart', this.onTouchStart, { passive: true })
+    this.viewport.addEventListener('touchmove', this.onTouchMove, { passive: true })
+    this.viewport.addEventListener('touchend', this.onTouchEnd, { passive: true })
+    this.viewport.addEventListener('touchcancel', this.onTouchEnd, { passive: true })
   }
 
   private win(): Window {
     return this.viewport.ownerDocument?.defaultView ?? window
   }
 
+  private now(): number {
+    const perf = this.win().performance
+    return perf && typeof perf.now === 'function' ? perf.now() : Date.now()
+  }
+
+  private setWillChange(on: boolean): void {
+    if (this.willChangeActive === on) return
+    this.willChangeActive = on
+    this.content.setCssStyles({ willChange: on ? 'transform' : '' })
+  }
+
+  private stopInertia(): void {
+    if (this.inertiaFrame !== null) {
+      this.win().cancelAnimationFrame(this.inertiaFrame)
+      this.inertiaFrame = null
+    }
+  }
+
   destroy(): void {
     const win = this.win()
     if (this.settleTimer !== undefined) win.clearTimeout(this.settleTimer)
     this.settleTimer = undefined
+    this.stopInertia()
+    this.wheelRect = null
+    this.touchSamples.length = 0
     this.observer.disconnect()
     this.cancelGesture()
     this.viewport.removeEventListener('pointerdown', this.onPointerDown, true)
@@ -99,29 +161,43 @@ export class Canvas {
     this.viewport.removeEventListener('click', this.onClick, true)
     this.viewport.removeEventListener('dblclick', this.onClick, true)
     this.viewport.removeEventListener('wheel', this.onWheel)
+    this.viewport.removeEventListener('touchstart', this.onTouchStart)
+    this.viewport.removeEventListener('touchmove', this.onTouchMove)
+    this.viewport.removeEventListener('touchend', this.onTouchEnd)
+    this.viewport.removeEventListener('touchcancel', this.onTouchEnd)
     if (this.frame !== null) win.cancelAnimationFrame(this.frame)
     this.frame = null
+    this.setWillChange(false)
   }
 
   setAnimated(on: boolean): void {
     this.animated = on
-    if (!on && this.transition) {
-      this.transition = ''
-      this.content.setCssStyles({ transition: '' })
+    if (!on) {
+      this.stopInertia()
+      if (this.transition) {
+        this.transition = ''
+        this.content.setCssStyles({ transition: '' })
+      }
     }
   }
 
-  fit(bounds: Box, animate = false): boolean {
+  fit(bounds: Box, animate = false, insets?: CanvasInsets): boolean {
     if (bounds.w <= 0 || bounds.h <= 0 || this.width <= 0 || this.height <= 0) return false
-    const avail = { w: this.width - FIT_PADDING * 2, h: this.height - FIT_PADDING * 2 }
+    this.stopInertia()
+    const padTop = FIT_PADDING + Math.max(0, insets?.top ?? 0)
+    const padBottom = FIT_PADDING + Math.max(0, insets?.bottom ?? 0)
+    const padLeft = FIT_PADDING + Math.max(0, insets?.left ?? 0)
+    const padRight = FIT_PADDING + Math.max(0, insets?.right ?? 0)
+    const availW = Math.max(80, this.width - padLeft - padRight)
+    const availH = Math.max(80, this.height - padTop - padBottom)
     const s = clamp(
-      Math.min(avail.w / bounds.w, avail.h / bounds.h, MAX_FIT_SCALE),
+      Math.min(availW / bounds.w, availH / bounds.h, MAX_FIT_SCALE),
       MIN_SCALE,
       MAX_SCALE,
     )
     this.scale = s
-    this.tx = centerTranslate(bounds.x * s, bounds.w * s, this.width)
-    this.ty = centerTranslate(bounds.y * s, bounds.h * s, this.height)
+    this.tx = padLeft + centerTranslate(bounds.x * s, bounds.w * s, availW)
+    this.ty = padTop + centerTranslate(bounds.y * s, bounds.h * s, availH)
     this.applyNow(animate)
     this.hooks.onScaleChange?.(this.scale)
     return true
@@ -129,6 +205,7 @@ export class Canvas {
 
   centerOn(box: Box, animate = false, minScale = MIN_SCALE): boolean {
     if (this.width <= 0 || this.height <= 0) return false
+    this.stopInertia()
     const next = clamp(Math.max(this.scale, minScale), MIN_SCALE, MAX_SCALE)
     const changed = next !== this.scale
     this.scale = next
@@ -142,8 +219,9 @@ export class Canvas {
   /**
    * Brings `box` into comfortable editing scale and upper-viewport position above any soft keyboard.
    */
-  focusForEdit(box: Box, minScale = 0.95, bottomReserve = 0, yRatio = 0.36): boolean {
+  focusForEdit(box: Box, minScale = 0.95, bottomReserve = 0, yRatio = 0.38, topReserve = 64): boolean {
     if (this.width <= 0 || this.height <= 0) return false
+    this.stopInertia()
     const next = clamp(Math.max(this.scale, minScale), MIN_SCALE, MAX_SCALE)
     const changed = next !== this.scale
     this.scale = next
@@ -152,10 +230,11 @@ export class Canvas {
     this.tx = scaledW <= this.width - 32
       ? centerTranslate(box.x * this.scale, scaledW, this.width)
       : 16 - box.x * this.scale
-    const availH = Math.max(120, this.height - Math.max(0, bottomReserve))
-    const idealTop = availH * yRatio - scaledH / 2
-    const maxTop = Math.max(56, availH - scaledH - 16)
-    const top = Math.max(56, Math.min(maxTop, idealTop))
+    const minTop = Math.max(56, topReserve)
+    const availH = Math.max(minTop + scaledH + 16, this.height - Math.max(0, bottomReserve))
+    const idealTop = minTop + (availH - minTop) * yRatio - scaledH / 2
+    const maxTop = Math.max(minTop, availH - scaledH - 16)
+    const top = Math.max(minTop, Math.min(maxTop, idealTop))
     this.ty = top - box.y * this.scale
     this.applyNow(true)
     if (changed) this.hooks.onScaleChange?.(this.scale)
@@ -168,6 +247,7 @@ export class Canvas {
    */
   panToComfort(box: Box, xRatio = 0.5, yRatio = 0.5, deadzone = 0.24): boolean {
     if (this.width <= 0 || this.height <= 0) return false
+    this.stopInertia()
     const cx = (box.x + box.w / 2) * this.scale + this.tx
     const cy = (box.y + box.h / 2) * this.scale + this.ty
     if (
@@ -188,6 +268,7 @@ export class Canvas {
 
   resetZoom(animate = true): boolean {
     if (this.width <= 0 || this.height <= 0 || Math.abs(this.scale - 1) < 0.005) return false
+    this.stopInertia()
     const k = 1 / this.scale
     const px = this.width / 2
     const py = this.height / 2
@@ -256,10 +337,11 @@ export class Canvas {
     this.viewport.focus({ preventScroll: true })
   }
 
-  ensureVisible(box: Box, margin = FOLLOW_MARGIN, bottomReserve = 0): void {
+  ensureVisible(box: Box, margin = FOLLOW_MARGIN, bottomReserve = 0, topReserve = 0): void {
     if (this.width <= 0 || this.height <= 0) return
+    const minY = margin + Math.max(0, topReserve)
     const effectiveHeight = bottomReserve > 0
-      ? Math.max(margin * 2 + 24, this.height - bottomReserve)
+      ? Math.max(minY + margin + 24, this.height - bottomReserve)
       : this.height
     const dx = shiftInto(
       box.x * this.scale + this.tx,
@@ -268,33 +350,44 @@ export class Canvas {
       margin,
     )
     const dy = shiftInto(
-      box.y * this.scale + this.ty,
-      (box.y + box.h) * this.scale + this.ty,
-      effectiveHeight,
+      box.y * this.scale + this.ty - Math.max(0, topReserve),
+      (box.y + box.h) * this.scale + this.ty - Math.max(0, topReserve),
+      Math.max(margin * 2 + 24, effectiveHeight - Math.max(0, topReserve)),
       margin,
     )
-    if (dx !== 0 || dy !== 0) this.panBy(dx, dy, false)
+    if (dx !== 0 || dy !== 0) {
+      this.stopInertia()
+      this.tx += dx
+      this.ty += dy
+      this.apply()
+    }
   }
 
-  zoomBy(factor: number): void {
-    this.zoomAt(factor, this.width / 2, this.height / 2)
+  zoomBy(factor: number, animate = false): void {
+    this.zoomAt(factor, this.width / 2, this.height / 2, animate)
   }
 
-  zoomAt(factor: number, px: number, py: number): void {
+  zoomAt(factor: number, px: number, py: number, animate = false): void {
     if (!Number.isFinite(factor) || factor <= 0) return
+    this.stopInertia()
     const next = clamp(this.scale * factor, MIN_SCALE, MAX_SCALE)
     if (next === this.scale) return
     const k = next / this.scale
     this.tx = px - (px - this.tx) * k
     this.ty = py - (py - this.ty) * k
     this.scale = next
-    this.apply()
+    if (animate && this.animated) {
+      this.applyNow(true)
+    } else {
+      this.apply()
+    }
     this.hooks.onScaleChange?.(this.scale)
     this.hooks.onUserChange?.()
   }
 
   panBy(dx: number, dy: number, user = true): void {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return
+    this.stopInertia()
     this.tx += dx
     this.ty += dy
     this.apply()
@@ -302,6 +395,8 @@ export class Canvas {
   }
 
   cancelGesture(): void {
+    this.stopInertia()
+    this.touchSamples.length = 0
     const ids = [...this.touches.keys()]
     if (this.panPointer !== null) ids.push(this.panPointer)
     if (this.touchGesture) this.suppressClickUntil = Date.now() + 500
@@ -311,9 +406,12 @@ export class Canvas {
     this.pinchRect = null
     for (const id of ids) this.release(id)
     this.viewport.removeClass('is-panning')
+    this.setWillChange(false)
   }
 
   releasePan(): void {
+    this.stopInertia()
+    this.touchSamples.length = 0
     if (this.panPointer !== null) {
       this.release(this.panPointer)
       this.panPointer = null
@@ -321,22 +419,77 @@ export class Canvas {
     this.touchGesture = false
     this.pinchRect = null
     this.viewport.removeClass('is-panning')
+    this.setWillChange(false)
+  }
+
+  private recordTouchSample(x: number, y: number): void {
+    const t = this.now()
+    this.touchSamples.push({ x, y, t })
+    while (this.touchSamples.length > 6 || (this.touchSamples.length > 2 && t - this.touchSamples[0]!.t > VELOCITY_WINDOW_MS)) {
+      this.touchSamples.shift()
+    }
+  }
+
+  private startInertiaIfFast(): boolean {
+    if (!this.animated || this.touchSamples.length < 2) {
+      this.touchSamples.length = 0
+      return false
+    }
+    const last = this.touchSamples[this.touchSamples.length - 1]!
+    const first = this.touchSamples[0]!
+    this.touchSamples.length = 0
+    const dt = last.t - first.t
+    if (dt < 6 || dt > 120) return false
+    let vx = (last.x - first.x) / dt
+    let vy = (last.y - first.y) / dt
+    if (Math.hypot(vx, vy) < INERTIA_MIN_SPEED) return false
+
+    const win = this.win()
+    if (typeof win.requestAnimationFrame !== 'function') return false
+    let prevTime = this.now()
+    this.setWillChange(true)
+    const step = (): void => {
+      this.inertiaFrame = null
+      const current = this.now()
+      const stepDt = Math.min(32, Math.max(1, current - prevTime))
+      prevTime = current
+      const decay = Math.pow(INERTIA_FRICTION, stepDt / 16)
+      this.tx += vx * stepDt
+      this.ty += vy * stepDt
+      vx *= decay
+      vy *= decay
+      this.write(false, false)
+      if (Math.hypot(vx, vy) < INERTIA_STOP_SPEED) {
+        this.snapPixels()
+        this.hooks.onUserChange?.()
+        return
+      }
+      this.inertiaFrame = win.requestAnimationFrame(step)
+    }
+    this.inertiaFrame = win.requestAnimationFrame(step)
+    return true
   }
 
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
     if (target.closest('.om-editor, .om-body-btn')) return
+    this.stopInertia()
     if (e.pointerType === 'touch') {
-      if (this.touches.size === 0) this.suppressClickUntil = 0
+      if (this.touches.size === 0) {
+        this.suppressClickUntil = 0
+        this.touchSamples.length = 0
+      }
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (this.touches.size >= 2) {
         this.touchGesture = true
+        this.touchSamples.length = 0
         this.panPointer = null
         this.pinchRect = this.viewportRect()
         this.hooks.onGestureStart?.()
-        for (const id of this.touches.keys()) this.viewport.setPointerCapture(id)
+        for (const id of this.touches.keys()) safeSetPointerCapture(this.viewport, id)
         this.viewport.addClass('is-panning')
+        this.setWillChange(true)
         e.preventDefault()
         e.stopPropagation()
         return
@@ -350,9 +503,12 @@ export class Canvas {
     this.lastY = e.clientY
     this.startX = e.clientX
     this.startY = e.clientY
-    if (e.pointerType !== 'touch') {
-      this.viewport.setPointerCapture(e.pointerId)
+    if (e.pointerType === 'touch') {
+      this.recordTouchSample(e.clientX, e.clientY)
+    } else {
+      safeSetPointerCapture(this.viewport, e.pointerId)
       this.viewport.addClass('is-panning')
+      this.setWillChange(true)
     }
   }
 
@@ -382,6 +538,7 @@ export class Canvas {
         }
         this.tx += (c.x + d.x - a.x - b.x) / 2
         this.ty += (c.y + d.y - a.y - b.y) / 2
+        this.setWillChange(true)
         this.apply()
         if (scaleChanged) this.hooks.onScaleChange?.(this.scale)
         this.hooks.onUserChange?.()
@@ -392,11 +549,15 @@ export class Canvas {
     }
     if (this.panPointer !== e.pointerId) return
     if (e.pointerType === 'touch' && !this.touchGesture) {
-      if (Math.hypot(e.clientX - this.startX, e.clientY - this.startY) < 6) return
+      if (Math.hypot(e.clientX - this.startX, e.clientY - this.startY) < TOUCH_PAN_SLOP) return
       this.touchGesture = true
       this.hooks.onGestureStart?.()
-      this.viewport.setPointerCapture(e.pointerId)
+      safeSetPointerCapture(this.viewport, e.pointerId)
       this.viewport.addClass('is-panning')
+      this.setWillChange(true)
+    }
+    if (e.pointerType === 'touch') {
+      this.recordTouchSample(e.clientX, e.clientY)
     }
     this.panBy(e.clientX - this.lastX, e.clientY - this.lastY)
     this.lastX = e.clientX
@@ -424,14 +585,18 @@ export class Canvas {
           this.lastX = remaining[1].x
           this.lastY = remaining[1].y
           this.pinchRect = null
+          this.touchSamples.length = 0
         } else {
           this.touchGesture = false
           this.pinchRect = null
           this.viewport.removeClass('is-panning')
-          this.snapPixels()
+          if (!this.startInertiaIfFast()) {
+            this.snapPixels()
+          }
         }
         return
       }
+      this.touchSamples.length = 0
     }
     if (this.panPointer !== e.pointerId) return
     this.panPointer = null
@@ -453,17 +618,64 @@ export class Canvas {
     }
   }
 
+  private readonly onTouchStart = (e: TouchEvent): void => {
+    const target = e.target as HTMLElement | null
+    if (target?.closest?.('.om-editor, .om-body-btn, .om-body-card, .om-inspector, .om-touch-bar, .om-toolbar')) {
+      this.blockDrawerSwipe = false
+      return
+    }
+    if (e.touches.length >= 2) {
+      this.blockDrawerSwipe = true
+      e.stopPropagation()
+      return
+    }
+    const t0 = e.touches[0]
+    const winW = this.win().innerWidth || this.width || 0
+    if (t0 && winW > EDGE_SWIPE_GUARD * 2 && t0.clientX > EDGE_SWIPE_GUARD && t0.clientX < winW - EDGE_SWIPE_GUARD) {
+      this.blockDrawerSwipe = true
+      e.stopPropagation()
+    } else {
+      this.blockDrawerSwipe = false
+    }
+  }
+
+  private readonly onTouchMove = (e: TouchEvent): void => {
+    if (this.blockDrawerSwipe || e.touches.length >= 2) {
+      e.stopPropagation()
+    }
+  }
+
+  private readonly onTouchEnd = (): void => {
+    this.blockDrawerSwipe = false
+  }
+
   private release(id: number): void {
-    if (this.viewport.hasPointerCapture(id)) this.viewport.releasePointerCapture(id)
+    safeReleasePointerCapture(this.viewport, id)
   }
 
   private readonly onWheel = (e: WheelEvent): void => {
     e.preventDefault()
-    if (e.ctrlKey || e.metaKey) {
-      const rect = this.viewport.getBoundingClientRect()
-      this.zoomAt(Math.exp(-e.deltaY / 400), e.clientX - rect.left, e.clientY - rect.top)
+    this.stopInertia()
+    const { dx, dy } = normalizeWheelDelta(e, this.height)
+    const bindings = this.hooks.wheelBindings?.() ?? DEFAULT_WHEEL_BINDINGS
+    const action = e.ctrlKey || e.metaKey
+      ? bindings.ctrl
+      : e.shiftKey
+        ? bindings.shift
+        : bindings.plain
+
+    this.setWillChange(true)
+    if (action === 'zoom') {
+      const rect = this.wheelRect ?? (this.wheelRect = this.viewport.getBoundingClientRect())
+      const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx
+      this.zoomAt(Math.exp(-delta / 400), e.clientX - rect.left, e.clientY - rect.top)
+    } else if (action === 'pan-x') {
+      const primary = dy !== 0 ? dy : dx
+      this.panBy(-primary, 0)
+    } else if (e.shiftKey && dy === 0 && dx !== 0) {
+      this.panBy(0, -dx)
     } else {
-      this.panBy(-e.deltaX, -e.deltaY)
+      this.panBy(-dx, -dy)
     }
     this.scheduleSettle(140)
   }
@@ -490,7 +702,9 @@ export class Canvas {
       win.clearTimeout(this.settleTimer)
       this.settleTimer = undefined
     }
-    const transition = animate && this.animated ? `transform var(--om-pan-duration, ${MOVE_MS}ms) ease-out` : ''
+    const useTransition = animate && this.animated
+    const transition = useTransition ? `transform var(--om-pan-duration, ${MOVE_MS}ms) ${MOVE_EASING}` : ''
+    if (useTransition) this.setWillChange(true)
     if (this.transition !== transition) {
       this.content.setCssStyles({ transition })
       this.transition = transition
@@ -507,6 +721,7 @@ export class Canvas {
     if (this.settleTimer !== undefined) win.clearTimeout(this.settleTimer)
     this.settleTimer = win.setTimeout(() => {
       this.settleTimer = undefined
+      this.wheelRect = null
       this.snapPixels()
     }, delayMs)
   }
@@ -521,6 +736,8 @@ export class Canvas {
     } else {
       this.content.setCssStyles({ transform: `translate(${this.tx}px, ${this.ty}px) scale(${this.scale})` })
     }
+    this.wheelRect = null
+    this.setWillChange(false)
   }
 }
 

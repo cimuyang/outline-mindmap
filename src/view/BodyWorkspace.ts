@@ -43,6 +43,7 @@ export interface BodyWorkspaceHooks {
   onSelect: (id: string) => void
   onRevealNode?: (id: string) => void
   isFocused?: ((id: string) => boolean) | undefined
+  getBottomInset?: (() => number) | undefined
 }
 
 function nodeAnchorPath(node: MindNode): string {
@@ -117,6 +118,20 @@ export class BodyWorkspace {
   async flushAll(): Promise<void> {
     for (const card of this.retained.keys()) await card.flush()
     if (this.activeCard) await this.activeCard.flush()
+  }
+
+  async closeActive(): Promise<void> {
+    const card = this.activeCard
+    if (!card) return
+    await card.flush()
+    this.retained.delete(card)
+    this.hooks.owner.removeChild(card)
+    if (this.activeCard === card) {
+      this.activeCard = null
+      this.activeSession = null
+    }
+    this.syncDockClass()
+    this.hooks.onAfterClose()
   }
 
   closeAll(): void {
@@ -312,6 +327,7 @@ export class BodyWorkspace {
       },
       draft,
       startInPreview,
+      this.hooks.getBottomInset,
     )
 
     this.activeCard = card
@@ -345,8 +361,16 @@ export class BodyWorkspace {
     if (anchorEl) {
       const rect = anchorEl.getBoundingClientRect()
       const host = this.hooks.hostEl.getBoundingClientRect()
+      const cardW = Math.min(420, Math.max(280, host.width - 24))
+      const rightX = rect.right - host.left + 12
+      const leftX = rect.left - host.left - cardW - 12
+      const targetLeft = rightX + cardW <= host.width - 12
+        ? rightX
+        : leftX >= 12
+          ? leftX
+          : Math.max(12, Math.min(rightX, host.width - cardW - 12))
       card.el.setCssProps({
-        '--om-card-left': `${Math.max(12, Math.min(rect.right - host.left + 12, host.width - 432))}px`,
+        '--om-card-left': `${Math.max(12, targetLeft)}px`,
         '--om-card-top': `${Math.max(56, Math.min(rect.top - host.top, host.height - 300))}px`,
       })
     }

@@ -82,9 +82,11 @@ export class TouchActionBar extends Component {
       (state.locked && state.selectedDepth === null)
     if (shouldHide) {
       this.el.addClass('is-hidden')
+      this.el.setAttribute('aria-hidden', 'true')
       return
     }
     this.el.removeClass('is-hidden')
+    this.el.removeAttribute?.('aria-hidden')
 
     if (state.editing) {
       this.addBtn('plus', t('touch.sibling'), () => this.hooks.onCommitEdit('sibling'))
@@ -124,7 +126,7 @@ export class TouchActionBar extends Component {
       }
       const more = this.addBtn('ellipsis', t('touch.more'), () => {
         this.hooks.onMoreMenu(more.getBoundingClientRect())
-      })
+      }, 'default', true)
       return
     }
 
@@ -149,11 +151,13 @@ export class TouchActionBar extends Component {
         collapsed ? 'chevrons-up-down' : 'chevrons-down-up',
         t(collapsed ? 'touch.expand' : 'touch.collapse'),
         () => this.hooks.onToggleCollapse?.(),
+        'default',
+        true,
       )
     }
     const more = this.addBtn('ellipsis', t('touch.more'), () => {
       this.hooks.onMoreMenu(more.getBoundingClientRect())
-    })
+    }, 'default', true)
   }
 
   override onunload(): void {
@@ -169,12 +173,14 @@ export class TouchActionBar extends Component {
     label: string,
     onClick: () => void,
     variant: 'default' | 'accent' | 'muted' = 'default',
+    iconCompact = false,
   ): HTMLButtonElement {
-    const cls = variant === 'accent'
+    const base = variant === 'accent'
       ? 'om-touch-btn is-accent'
       : variant === 'muted'
         ? 'om-touch-btn is-muted'
         : 'om-touch-btn'
+    const cls = iconCompact ? `${base} is-icon-compact` : base
     const btn = this.el.createEl('button', {
       cls,
       attr: { type: 'button', 'aria-label': label },

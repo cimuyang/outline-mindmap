@@ -6,6 +6,7 @@
 import type { MindNode, MindTree } from '../core/types'
 import type { Box, LayoutResult } from '../layout/types'
 import type { Canvas } from './Canvas'
+import { safeReleasePointerCapture, safeSetPointerCapture } from './pointerCapture'
 
 export type DropZone = 'before' | 'after' | 'into'
 
@@ -24,8 +25,8 @@ const HIT_TOLERANCE = 12
 const DRAG_THRESHOLD = 4
 const AUTO_PAN_MARGIN = 48
 const AUTO_PAN_MAX_SPEED = 14
-const TOUCH_DRAG_HOLD_MS = 280
-const TOUCH_MENU_HOLD_MS = 520
+const TOUCH_DRAG_HOLD_MS = 360
+const TOUCH_MENU_EXTRA_MS = 220
 const TOUCH_SLOP = 10
 const TOUCH_DRAG_OFFSET_Y = 24
 
@@ -252,7 +253,7 @@ export class DragController {
               this.reset()
               onLongPress?.(id, this.startX, this.startY)
             }
-          }, Math.max(80, TOUCH_MENU_HOLD_MS - holdMs))
+          }, Math.max(120, TOUCH_MENU_EXTRA_MS))
         }
       }, holdMs)
     } else if (this.hooks.onTouchLongPress) {
@@ -264,7 +265,7 @@ export class DragController {
           this.reset()
           onLongPress?.(id, this.startX, this.startY)
         }
-      }, Math.max(holdMs + 140, 420))
+      }, Math.max(holdMs + 140, 480))
     }
   }
 
@@ -341,8 +342,8 @@ export class DragController {
 
     this.dragId = id
     this.rect = this.hooks.canvas.viewportRect()
-    if (this.pointerId !== null && !this.layer.hasPointerCapture(this.pointerId)) {
-      this.layer.setPointerCapture(this.pointerId)
+    if (this.pointerId !== null) {
+      safeSetPointerCapture(this.layer, this.pointerId)
     }
     this.hooks.canvas.viewport.classList.add('is-dragging')
     this.hooks.canvas.focus()
@@ -438,8 +439,8 @@ export class DragController {
       win.cancelAnimationFrame(this.panFrame)
       this.panFrame = null
     }
-    if (this.pointerId !== null && this.layer.hasPointerCapture(this.pointerId)) {
-      this.layer.releasePointerCapture(this.pointerId)
+    if (this.pointerId !== null) {
+      safeReleasePointerCapture(this.layer, this.pointerId)
     }
     if (this.dragId) this.hooks.onVisual(this.empty, null)
     const vp = this.hooks.canvas.viewport

@@ -31,6 +31,7 @@ export interface StyleInspectorOptions {
     expandAll: boolean,
   ) => Promise<void>) | undefined
   exportSize?: ((expandAll: boolean) => { width: number; height: number }) | undefined
+  getBottomInset?: (() => number) | undefined
   onClose?: (() => void) | undefined
 }
 
@@ -158,6 +159,7 @@ export class StyleInspector extends Component {
   private colorToggle?: { setValue(v: boolean): void }
   private exportBuilt = false
   private refreshExportUi?: () => void
+  private unsubscribeStore: (() => void) | null = null
   private pendingPersist = false
   private saveTimer: number | undefined
   private closed = false
@@ -196,6 +198,7 @@ export class StyleInspector extends Component {
       minPct: 16,
       maxPct: 80,
       closeBelowPct: 24,
+      getBottomInset: this.opts.getBottomInset,
       allowDblClick: true,
       onClose: () => this.close(),
     }))
@@ -308,6 +311,9 @@ export class StyleInspector extends Component {
 
     this.syncScopeActions()
     syncTabs()
+    this.unsubscribeStore = opts.store.subscribe(() => {
+      if (!this.closed && this.tab === 'export') this.refreshExportUi?.()
+    })
   }
 
   private syncScopeActions(): void {
@@ -388,6 +394,8 @@ export class StyleInspector extends Component {
   override onunload(): void {
     if (this.closed) return
     this.closed = true
+    this.unsubscribeStore?.()
+    this.unsubscribeStore = null
     this.flushPending()
     this.opts.store.clearPreview()
     this.el.remove()
@@ -602,8 +610,30 @@ export class StyleInspector extends Component {
     }
   }
 
+  private resolveInheritedHex(cssVar: string): string | null {
+    const win = this.win()
+    if (typeof win.getComputedStyle !== 'function') return null
+    const raw = win.getComputedStyle(this.opts.host).getPropertyValue(cssVar).trim()
+    if (!raw) return null
+    if (/^#[\da-f]{6}$/i.test(raw)) return raw
+    if (/^#[\da-f]{3}$/i.test(raw)) {
+      return '#' + raw.slice(1).split('').map(ch => ch + ch).join('')
+    }
+    const rgbTriplet = /^(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})$/.exec(raw)
+    const rgbFn = /rgba?\(\s*(\d{1,3})[,\s]+(\d{1,3})[,\s]+(\d{1,3})/i.exec(raw)
+    const m = rgbTriplet ?? rgbFn
+    if (!m) return null
+    const toHex = (v: string) => Math.max(0, Math.min(255, Number(v))).toString(16).padStart(2, '0')
+    return `#${toHex(m[1]!)}${toHex(m[2]!)}${toHex(m[3]!)}`
+  }
+
   private buildCustomColors(details: HTMLElement): void {
-    const addColorRow = (labelText: string, initial: string, onUpdate: (value: string | undefined) => void) => {
+    const addColorRow = (
+      labelText: string,
+      initial: string,
+      fallbackVar: string,
+      onUpdate: (value: string | undefined) => void,
+    ) => {
       const row = new Setting(details).setName(labelText)
       const hint = row.controlEl.createSpan({ cls: 'om-color-source', text: t('style.themeColor') })
       hint.hidden = !!initial
@@ -614,7 +644,12 @@ export class StyleInspector extends Component {
         inputEl = row.controlEl.querySelector('input[type=color]')
         inputEl?.setAttribute('aria-label', labelText)
         inputEl?.toggleClass('om-color-inherited', !initial)
-        if (initial) picker.setValue(initial)
+        if (initial) {
+          picker.setValue(initial)
+        } else {
+          const inherited = this.resolveInheritedHex(fallbackVar)
+          if (inherited) picker.setValue(inherited)
+        }
         picker.onChange(next => {
           hint.hidden = true
           clearBtn.hidden = false
@@ -631,14 +666,16 @@ export class StyleInspector extends Component {
         hint.hidden = false
         clearBtn.hidden = true
         inputEl?.addClass('om-color-inherited')
+        const inherited = this.resolveInheritedHex(fallbackVar)
+        if (inputEl && inherited) inputEl.value = inherited
         onUpdate(undefined)
       }
     }
 
-    addColorRow(t('style.background'), this.draft.background ?? '', background => this.commit(background === undefined, { background }))
-    addColorRow(t('style.edges'), this.draft.edgeColor ?? '', edgeColor => this.commit(edgeColor === undefined, { edgeColor }))
+    addColorRow(t('style.background'), this.draft.background ?? '', '--background-primary', background => this.commit(background === undefined, { background }))
+    addColorRow(t('style.edges'), this.draft.edgeColor ?? '', '--om-edge', edgeColor => this.commit(edgeColor === undefined, { edgeColor }))
     for (let i = 0; i < 6; i++) {
-      addColorRow(t('style.level', i + 1), this.draft.levelColors?.[i] ?? '', value => {
+      addColorRow(t('style.level', i + 1), this.draft.levelColors?.[i] ?? '', `--om-level-${i + 1}`, value => {
         const levelColors = Array.from({ length: 6 }, (_, lvl) => this.draft.levelColors?.[lvl] ?? '')
         levelColors[i] = value ?? ''
         const hasAny = levelColors.some(Boolean)

@@ -1,5 +1,6 @@
 import { Component, MarkdownRenderer, Menu, Notice, Platform, setIcon, type App } from 'obsidian'
 import { t } from '../i18n'
+import { safeSetPointerCapture } from './pointerCapture'
 import { bindBottomSheetGrabber } from './sheetGrabber'
 
 export type BodyCardStatus = 'saved' | 'unsaved' | 'saving' | 'synced' | 'conflict' | 'draft'
@@ -65,6 +66,7 @@ export class BodyCard extends Component {
     private readonly hooks: BodyCardHooks,
     draft?: string,
     startInPreview = false,
+    getBottomInset?: () => number,
   ) {
     super()
     this.saved = text
@@ -87,6 +89,7 @@ export class BodyCard extends Component {
       maxPct: 82,
       closeBelowPct: 24,
       enabled: () => this._pinned,
+      getBottomInset,
       onClose: () => { void this.close() },
       onPointerRegister: cleanup => {
         this.pointerCleanup?.()
@@ -172,7 +175,7 @@ export class BodyCard extends Component {
       const parent = host.getBoundingClientRect()
       const x = event.clientX
       const y = event.clientY
-      header.setPointerCapture(event.pointerId)
+      safeSetPointerCapture(header, event.pointerId)
       const move = (next: PointerEvent) => {
         this.el.setCssProps({
           '--om-card-left': `${Math.max(0, Math.min(host.clientWidth - this.el.offsetWidth, rect.left - parent.left + next.clientX - x))}px`,
@@ -207,7 +210,7 @@ export class BodyCard extends Component {
         const height = this.el.offsetHeight
         const left = this.el.offsetLeft
         const top = this.el.offsetTop
-        grip.setPointerCapture(event.pointerId)
+        safeSetPointerCapture(grip, event.pointerId)
         const move = (next: PointerEvent) => {
           if (this._pinned) {
             const narrow = host.clientWidth <= 650

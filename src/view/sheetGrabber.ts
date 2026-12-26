@@ -1,3 +1,5 @@
+import { safeSetPointerCapture } from './pointerCapture'
+
 /**
  * Shared narrow-pane bottom-sheet grabber drag/tap/swipe-to-close controller.
  */
@@ -14,6 +16,7 @@ export interface BottomSheetGrabberOptions {
   maxPct?: number
   closeBelowPct?: number
   enabled?: () => boolean
+  getBottomInset?: (() => number) | undefined
   allowDblClick?: boolean
   onClose: () => void
   onPointerRegister?: (cleanup: () => void) => void
@@ -49,14 +52,17 @@ export function bindBottomSheetGrabber(opts: BottomSheetGrabberOptions): () => v
     e.preventDefault()
     e.stopPropagation()
     activeCleanup?.()
-    opts.grabber.setPointerCapture?.(e.pointerId)
+    safeSetPointerCapture(opts.grabber, e.pointerId)
 
     const startY = e.clientY
     let moved = 0
 
     const move = (next: PointerEvent): void => {
       moved = Math.max(moved, Math.abs(next.clientY - startY))
-      const pct = Math.round(((hostRect.bottom - next.clientY) / hostH) * 100)
+      const bottomInset = Math.max(0, opts.getBottomInset?.() ?? 0)
+      const effectiveBottom = hostRect.bottom - bottomInset
+      const usableH = Math.max(120, hostH - bottomInset)
+      const pct = Math.round(((effectiveBottom - next.clientY) / usableH) * 100)
       sheetPct = Math.max(minPct, Math.min(maxPct, pct))
       applyPct(sheetPct)
     }

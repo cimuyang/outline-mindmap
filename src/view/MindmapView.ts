@@ -56,7 +56,7 @@ import { DEFAULT_STYLE, type MindmapStyle } from '../settings/StyleStore'
 import type { ViewportState } from '../settings/ViewPreferences'
 import { readLocalState, writeLocalState } from '../settings/localState'
 import { BodyWorkspace } from './BodyWorkspace'
-import { Canvas } from './Canvas'
+import { Canvas, type CanvasInsets } from './Canvas'
 import { CanvasSearch } from './CanvasSearch'
 import { runClipboardAction } from './ClipboardOps'
 import { Connectors } from './Connectors'
@@ -80,6 +80,7 @@ import {
 import { StyleInspector } from './StyleInspector'
 import { Toolbar, ZoomIndicator } from './Toolbar'
 import { TouchActionBar } from './TouchActionBar'
+import { EMPTY_MOBILE_INSETS, MobileInsetTracker, type MobileInsetSnapshot } from './mobileInsets'
 import { ExportSizeError, exportMap } from './exportMap'
 import { fileToShow } from './follow'
 import { BODY_ICON_EXTRA_W, clearMeasureCache, headingFont, measureNode, readFont, toggleSize, type FontSpec } from './measure'
@@ -98,8 +99,8 @@ export class MindmapView extends ItemView {
   private touchBar: TouchActionBar | null = null
   private hudTop: HTMLElement | null = null
   private touchMode = Platform.isMobile
-  private kbOffset = 0
-  private vvCleanup: (() => void) | null = null
+  private mobileInsets: MobileInsetSnapshot = { ...EMPTY_MOBILE_INSETS }
+  private insetTracker: MobileInsetTracker | null = null
 
   private loadGeneration = 0
   private headingLevel = 0
@@ -196,12 +197,15 @@ export class MindmapView extends ItemView {
       ensureVisible: box => this.ensureBoxVisible(box),
       prepareForEdit: box => {
         if (this.touchMode && typeof this.canvas.focusForEdit === 'function') {
-          this.canvas.focusForEdit(box, 0.95, this.kbOffset + 64)
+          this.canvas.focusForEdit(box, 0.95, this.mobileInsets.bottom + 64, 0.42, this.mobileInsets.top + 64)
         } else {
           this.ensureBoxVisible(box)
         }
       },
-      onSessionChange: () => this.syncTouchBar(),
+      onSessionChange: () => {
+        this.contentEl.toggleClass?.('is-editing-node', this.session !== null)
+        this.syncTouchBar()
+      },
       draw: () => this.draw(),
       select: id => this.select(id),
       reveal: id => this.reveal(id),
@@ -257,6 +261,7 @@ export class MindmapView extends ItemView {
     this.nodeRenderer?.setSearch(new Map())
     this.searchBar?.empty()
     this.searchBar?.addClass('is-hidden')
+    this.syncTouchBar()
   }
 
   private applySearch(): void {
@@ -320,6 +325,7 @@ export class MindmapView extends ItemView {
     this.draw()
     this.focusSearch()
     request.pending = false
+    this.syncTouchBar()
   }
 
   private focusSearch(): void {
@@ -335,20 +341,48 @@ export class MindmapView extends ItemView {
     if (!this.tree) return
     if (this.search) this.clearSearch()
     this.canvasSearch?.open()
+    this.contentEl.toggleClass?.('is-canvas-searching', Boolean(this.canvasSearch?.active))
   }
 
   // ── Viewport & Locks ──────────────────────────────────────────
 
+  private focusEditedNode(id: string): void {
+    const box = this.boxes.get(id)
+    if (!box) return
+    if (this.touchMode && typeof this.canvas.focusForEdit === 'function') {
+      this.canvas.focusForEdit(box, 0.95, this.mobileInsets.bottom + 64, 0.42, this.mobileInsets.top + 64)
+    } else {
+      this.ensureBoxVisible(box)
+    }
+  }
+
   private resizeCanvas(): void {
     this.initializeViewport()
     this.focusSearch()
+    if (this.touchMode && this.session) {
+      this.focusEditedNode(this.session.node.id)
+    }
+  }
+
+  private safeCanvasInsets(): CanvasInsets {
+    const hasOverlay = this.hasOverlayOpen()
+    return {
+      top: this.mobileInsets.top + (this.touchMode ? 44 : 0),
+      bottom: this.mobileInsets.bottom + (this.touchMode && !hasOverlay ? 58 : 0),
+      left: this.mobileInsets.left,
+      right: this.mobileInsets.right,
+    }
+  }
+
+  private hasOverlayOpen(): boolean {
+    return Boolean(this.inspector || this.bodyWorkspace?.activeCard || this.search)
   }
 
   private initializeViewport(): void {
     if (!this.needsFit) return
     const restored = this.initialViewport
       ? this.canvas.restore(this.initialViewport, this.boxes.values())
-      : this.canvas.fit(this.bounds)
+      : this.canvas.fit(this.bounds, false, this.safeCanvasInsets())
     if (restored) {
       this.needsFit = false
       this.initialViewport = undefined
@@ -555,6 +589,7 @@ export class MindmapView extends ItemView {
       panNodes: () => !this.drag.active,
       onScaleChange: scale => this.zoomHud?.setScale(scale),
       onTransform: () => this.scheduleCullRefresh(),
+      wheelBindings: () => this.host.settings.wheel,
     })
 
     this.empty = host.createDiv({ cls: 'om-empty', text: t('view.empty') })
@@ -564,7 +599,10 @@ export class MindmapView extends ItemView {
     this.toolbar = new Toolbar(this.hudTop, {
       fit: () => this.fitToScreen(),
       expandAll: () => {
-        const hasCollapsed = this.tree ? hasCollapsedNodes(this.tree) : false
+        const scope = this.focusRootNode()
+        const hasCollapsed = scope
+          ? hasCollapsedInSubtree(scope)
+          : (this.tree ? hasCollapsedNodes(this.tree) : false)
         this.setAllCollapsed(!hasCollapsed)
       },
       foldMenu: event => this.openFoldMenu(event),
@@ -575,7 +613,7 @@ export class MindmapView extends ItemView {
     })
 
     this.zoomHud = new ZoomIndicator(host, {
-      zoom: factor => this.canvas.zoomBy(factor),
+      zoom: factor => this.canvas.zoomBy(factor, true),
       resetZoom: () => this.canvas.resetZoom(true),
       afterAction: () => this.canvas.focus(),
     })
@@ -640,6 +678,7 @@ export class MindmapView extends ItemView {
         if (box) this.ensureBoxVisible(box)
       },
       isFocused: id => this.focusId === id,
+      getBottomInset: () => this.mobileInsets.bottom,
     })
 
     this.focusMode = new FocusMode(this.hudTop, {
@@ -647,7 +686,7 @@ export class MindmapView extends ItemView {
       noteTitle: () => this.file?.basename ?? '',
       onChange: () => {
         this.draw()
-        this.canvas.fit(this.bounds, true)
+        this.canvas.fit(this.bounds, true, this.safeCanvasInsets())
         this.canvas.focus()
       },
     })
@@ -663,8 +702,8 @@ export class MindmapView extends ItemView {
         if (focusId) {
           const box = this.boxes.get(focusId)
           if (box) {
-            if (this.kbOffset > 0 && typeof this.canvas.focusForEdit === 'function') {
-              this.canvas.focusForEdit(box, 0.85, this.kbOffset, 0.42)
+            if (this.mobileInsets.keyboardOpen && typeof this.canvas.focusForEdit === 'function') {
+              this.canvas.focusForEdit(box, 0.85, this.mobileInsets.bottom, 0.42)
             } else {
               this.canvas.centerOn(box, true, 0.85)
             }
@@ -672,7 +711,10 @@ export class MindmapView extends ItemView {
         }
         this.syncTouchBar()
       },
-      onClose: () => this.canvas.focus(),
+      onClose: () => {
+        this.contentEl.toggleClass?.('is-canvas-searching', false)
+        this.canvas.focus()
+      },
     })
 
     this.touchBar = new TouchActionBar(host, {
@@ -684,7 +726,10 @@ export class MindmapView extends ItemView {
       onAddRoot: () => this.beginDraft({ type: 'root', level: 1 }),
       onOpenBody: () => {
         const node = this.selectedNode()
-        if (node && node.depth > 0) void this.bodyWorkspace?.open(node)
+        if (node && node.depth > 0) {
+          this.canvas.cancelGesture()
+          void this.bodyWorkspace?.open(node)
+        }
       },
       onFocusBranch: () => {
         if (this.focusId && this.nodeById(this.focusId)?.depth !== 0) this.focusMode?.enter(this.focusId)
@@ -706,26 +751,22 @@ export class MindmapView extends ItemView {
       onCancelEdit: () => this.editor.cancel(),
     })
 
-    const vv = win.visualViewport
-    if (vv) {
-      const updateKb = (): void => {
-        const offset = Math.max(0, Math.round(win.innerHeight - (vv.height + vv.offsetTop)))
-        const nextKb = offset > 60 ? offset : 0
-        if (nextKb !== this.kbOffset) {
-          this.kbOffset = nextKb
-          this.contentEl.setCssProps({ '--om-kb-offset': `${nextKb}px` })
-          if (this.session) {
-            const box = this.boxes.get(this.session.node.id)
-            if (box) this.ensureBoxVisible(box)
+    if (Platform.isMobile) {
+      this.insetTracker = new MobileInsetTracker({
+        measureEl: host,
+        targetEl: host,
+        isMobile: () => Platform.isMobile,
+        onChange: snapshot => {
+          const kbChanged = snapshot.keyboardOpen !== this.mobileInsets.keyboardOpen ||
+            snapshot.keyboardHeight !== this.mobileInsets.keyboardHeight ||
+            snapshot.bottom !== this.mobileInsets.bottom
+          this.mobileInsets = snapshot
+          if (kbChanged && this.session) {
+            this.focusEditedNode(this.session.node.id)
           }
-        }
-      }
-      vv.addEventListener('resize', updateKb)
-      vv.addEventListener('scroll', updateKb)
-      this.vvCleanup = () => {
-        vv.removeEventListener('resize', updateKb)
-        vv.removeEventListener('scroll', updateKb)
-      }
+        },
+      })
+      this.mobileInsets = this.insetTracker.current
     }
 
     this.cursorFollow = new CursorFollow({
@@ -787,6 +828,7 @@ export class MindmapView extends ItemView {
     this.registerEvent(this.app.workspace.on('layout-change', () => {
       this.observeNoteMode()
       this.syncLock()
+      this.insetTracker?.refresh()
     }))
     this.registerEvent(
       this.app.vault.on('delete', f => {
@@ -827,8 +869,9 @@ export class MindmapView extends ItemView {
 
   override async onClose(): Promise<void> {
     this.loadGeneration++
-    this.vvCleanup?.()
-    this.vvCleanup = null
+    this.insetTracker?.destroy()
+    this.insetTracker = null
+    this.mobileInsets = { ...EMPTY_MOBILE_INSETS }
     if (this.cullFrame !== null) {
       this.viewWin().cancelAnimationFrame(this.cullFrame)
       this.cullFrame = null
@@ -884,6 +927,7 @@ export class MindmapView extends ItemView {
   }
 
   override onResize(): void {
+    this.insetTracker?.refresh()
     void this.syncActiveFile(false, 'resize')
   }
 
@@ -922,7 +966,7 @@ export class MindmapView extends ItemView {
   // ── Folding & Focus ───────────────────────────────────────────
 
   fitToScreen(): void {
-    if (this.canvas.fit(this.bounds, true)) {
+    if (this.canvas.fit(this.bounds, true, this.safeCanvasInsets())) {
       this.needsFit = false
       this.initialViewport = undefined
       this.rememberViewport()
@@ -956,13 +1000,48 @@ export class MindmapView extends ItemView {
     this.focusMode?.enter(match.id)
   }
 
+  private focusRootNode(): MindNode | null {
+    const id = this.focusMode?.rootId
+    return id && this.tree ? (this.tree.byId.get(id) ?? null) : null
+  }
+
   private setAllCollapsed(collapsed: boolean): void {
+    const tree = this.tree
+    const focusRoot = this.focusRootNode()
+    if (focusRoot) {
+      const walkSub = (n: MindNode): void => {
+        for (const c of n.children) {
+          if (c.children.length > 0) {
+            c.collapsed = collapsed
+            if (collapsed) this.manualCollapsed.add(c.id)
+            else this.manualCollapsed.delete(c.id)
+          }
+          walkSub(c)
+        }
+      }
+      if (!collapsed) {
+        focusRoot.collapsed = false
+        this.manualCollapsed.delete(focusRoot.id)
+      }
+      walkSub(focusRoot)
+      if (this.focusId !== null && tree && this.focusId !== focusRoot.id) {
+        this.setSelection(visibleAncestor(tree, this.focusId))
+      }
+      this.draw()
+      if (collapsed) {
+        const own = this.boxes.get(focusRoot.id)
+        if (own) this.ensureBoxVisible(own)
+      } else {
+        this.revealExpandedSubtree(focusRoot)
+      }
+      this.rememberViewport()
+      return
+    }
     this.headingLevel = 0
     this.revealedInFilter.clear()
     this.manualCollapsed.clear()
-    if (this.tree) clearHeadingFilter(this.tree)
+    if (tree) clearHeadingFilter(tree)
     this.rememberLevel(0)
-    const tree = this.tree
     if (!tree) return
     if (!collapsed) tree.root.collapsed = false
     const walk = (n: MindNode): void => {
@@ -983,6 +1062,12 @@ export class MindmapView extends ItemView {
     this.rememberViewport()
   }
 
+  private revealExpandedSubtree(node: MindNode): void {
+    const sub = subtreeBounds(node, this.boxes)
+    if (!sub) return
+    this.ensureBoxVisible(sub)
+  }
+
   private centerSubtree(id: string | null): boolean {
     const node = this.nodeById(id)
     if (!node) return false
@@ -996,7 +1081,12 @@ export class MindmapView extends ItemView {
     if (node.depth === 0) {
       node.collapsed = collapsed
       this.draw()
-      this.centerSubtree(node.id)
+      if (collapsed) {
+        const own = this.boxes.get(node.id)
+        if (own) this.ensureBoxVisible(own)
+      } else {
+        this.revealExpandedSubtree(node)
+      }
       this.rememberViewport()
       return
     }
@@ -1015,7 +1105,12 @@ export class MindmapView extends ItemView {
       else this.manualCollapsed.delete(node.id)
     }
     this.draw()
-    this.centerSubtree(node.id)
+    if (collapsed) {
+      const own = this.boxes.get(node.id)
+      if (own) this.ensureBoxVisible(own)
+    } else {
+      this.revealExpandedSubtree(node)
+    }
     this.rememberViewport()
   }
 
@@ -1061,12 +1156,14 @@ export class MindmapView extends ItemView {
       this.inspector.close()
       return
     }
+    this.canvas.cancelGesture()
     const source = this.file
     this.inspector = new StyleInspector({
       host: this.contentEl,
       store: this.host.styles,
       path: this.file?.path ?? null,
       title: this.file?.basename ?? null,
+      getBottomInset: () => this.mobileInsets.bottom,
       onClose: () => {
         this.inspector = null
         this.canvas.focus()
@@ -1150,6 +1247,7 @@ export class MindmapView extends ItemView {
     this.inspector = null
     this.bodyWorkspace?.closeAll()
     this.canvasSearch?.close()
+    this.contentEl.toggleClass?.('is-canvas-searching', false)
     this.focusMode?.exit(false)
     this.cursorFollow?.reset()
     this.canvas.cancelGesture()
@@ -1320,37 +1418,43 @@ export class MindmapView extends ItemView {
       return
     }
 
-    this.toolbar.setFolded(hasCollapsedNodes(tree))
+    const focusRoot = this.focusRootNode()
+    this.toolbar.setFolded(focusRoot ? hasCollapsedInSubtree(focusRoot) : hasCollapsedNodes(tree))
     this.contentEl.toggleClass('om-body-enabled', this.host.settings.nodeBody)
-    const bodyIds = this.host.settings.nodeBody ? bodyIndicators(tree) : new Set<string>()
+    const reuseMeta = this.session !== null && this.descendantCountsCache.size > 0
+    const bodyIds = reuseMeta
+      ? this.bodyIndicatorsCache
+      : (this.host.settings.nodeBody ? bodyIndicators(tree) : new Set<string>())
     this.bodyIndicatorsCache = bodyIds
+    this.nodeRenderer.setBodyIndicators(bodyIds)
     const opts = this.layoutOptions(false, bodyIds)
     opts.includeRoot = includeRoot
     opts.focusRootId = focusRootId
     const boxes = layout(tree, opts)
     const nodes = visibleNodes(tree, includeRoot, focusRootId)
     this.visibleNodesCache = nodes
-    this.descendantCountsCache = buildDescendantCounts(tree)
+    if (!reuseMeta) {
+      this.descendantCountsCache = buildDescendantCounts(tree)
+    }
     const animated = motionAllowed && nodes.length <= MOTION_NODE_LIMIT
     this.canvas.setAnimated(animated)
     this.boxes = boxes
     this.order = nodes.map(n => n.id)
     this.bounds = boundsOf(boxes)
     this.motion.update(boxes, animated && !this.needsFit && !this.session && !this.drag.active, frame => {
-      this.renderFrame(frame, bodyIds)
+      this.renderFrame(frame)
     })
 
     this.initializeViewport()
   }
 
-  private renderFrame(frame: LayoutResult, bodyIds?: ReadonlySet<string>): void {
+  private renderFrame(frame: LayoutResult): void {
     const nodes = this.visibleNodesCache
     const cullRect = nodes.length > CULL_THRESHOLD ? this.canvas.visibleWorldRect(360) : null
     const renderNodes = cullRect
       ? filterVisibleNodes(nodes, frame, cullRect, this.pinnedCullIds())
       : nodes
     this.nodeRenderer.render(renderNodes, frame, this.selection, rootSide(this.direction), this.descendantCountsCache)
-    if (bodyIds) this.nodeRenderer.setBodyIndicators(bodyIds)
     const bounds = frame === this.boxes ? this.bounds : boundsOf(frame)
     this.connectors.render(nodes, frame, this.style.branch, bounds.x + bounds.w, bounds.y + bounds.h, cullRect)
   }
@@ -1367,8 +1471,7 @@ export class MindmapView extends ItemView {
     this.cullFrame = this.viewWin().requestAnimationFrame(() => {
       this.cullFrame = null
       if (!this.ready || this.visibleNodesCache.length <= CULL_THRESHOLD || !this.boxes.size) return
-      const bodyIds = this.host.settings.nodeBody ? this.bodyIndicatorsCache : undefined
-      this.renderFrame(this.boxes, bodyIds)
+      this.renderFrame(this.boxes)
     })
   }
 
@@ -1518,14 +1621,15 @@ export class MindmapView extends ItemView {
   }
 
   private ensureBoxVisible(box: Box): void {
-    const reserve = this.kbOffset + (this.touchMode ? 64 : 0)
-    this.canvas.ensureVisible(box, 40, reserve)
+    const bottomReserve = this.mobileInsets.bottom + (this.touchMode && !this.hasOverlayOpen() ? 60 : 0)
+    const topReserve = this.mobileInsets.top + (this.touchMode ? 44 : 0)
+    this.canvas.ensureVisible(box, 40, bottomReserve, topReserve)
   }
 
   private syncTouchBar(): void {
     if (!this.touchBar) return
     const selected = this.selectedNode()
-    const hiddenByOverlay = Boolean(this.inspector || this.bodyWorkspace?.activeCard)
+    const hiddenByOverlay = this.hasOverlayOpen()
     this.touchBar.update({
       visible: this.touchMode,
       editing: this.session !== null,
@@ -1597,6 +1701,11 @@ export class MindmapView extends ItemView {
       if (this.inspector) {
         e.preventDefault()
         this.inspector.cancel()
+        return
+      }
+      if (this.bodyWorkspace?.activeCard && !this.bodyWorkspace.activeCard.retained && !this.bodyWorkspace.activeCard.pinned) {
+        e.preventDefault()
+        void this.bodyWorkspace.closeActive()
         return
       }
       if (this.focusMode?.active) {
@@ -2173,6 +2282,14 @@ function hasCollapsedNodes(tree: MindTree): boolean {
   if (tree.root.collapsed) return true
   for (const n of tree.byId.values()) {
     if (n.collapsed || n.viewHidden) return true
+  }
+  return false
+}
+
+function hasCollapsedInSubtree(node: MindNode): boolean {
+  if (node.collapsed || node.viewHidden) return true
+  for (const c of node.children) {
+    if (hasCollapsedInSubtree(c)) return true
   }
   return false
 }
