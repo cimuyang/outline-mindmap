@@ -19,6 +19,7 @@ import {
 } from '../doc/reveal'
 import { t } from '../i18n'
 import type { MindmapStyle } from '../settings/StyleStore'
+import { MobileInsetTracker } from '../view/mobileInsets'
 import { renderInlineInto } from '../view/renderInline'
 import { TocStylePopover } from './TocStylePopover'
 import {
@@ -49,7 +50,9 @@ export interface FloatingTocWidgetHooks {
 }
 
 const COLLAPSE_DELAY_MS = 110
-const JUMP_LOCK_MS = 450
+const JUMP_LOCK_MS = 850
+const RAIL_TAP_SLOP_PX = 10
+const PANEL_DISMISS_SWIPE_PX = 48
 
 /**
  * Per-MarkdownView floating table of contents rail & expanded card.
@@ -122,10 +125,17 @@ export class FloatingTocWidget extends Component {
   private boundScroller: HTMLElement | null = null
   private resizeObserver: ResizeObserver | null = null
   private modeObserver: MutationObserver | null = null
+  private insetTracker: MobileInsetTracker | null = null
+  private railTouch: { x: number; y: number; moved: boolean; multi: boolean } | null = null
+  private panelSwipe: { x: number; y: number; id: number } | null = null
   private disposed = false
 
   private readonly onScrollEvent = (): void => {
     this.scheduleScrollSync()
+  }
+
+  private readonly onUserScrollIntent = (): void => {
+    this.jumpLockUntil = 0
   }
 
   private readonly onDepthPointerUp = (): void => {
@@ -270,6 +280,16 @@ export class FloatingTocWidget extends Component {
     this.lastDefaultExpandLevel = initial.defaultExpandLevel
 
     this.bindEvents()
+    if (Platform.isMobile) {
+      this.insetTracker = new MobileInsetTracker({
+        measureEl: this.view.contentEl,
+        targetEl: this.root,
+        isMobile: () => Platform.isMobile,
+        onChange: () => {
+          if (!this.disposed && this.expanded) this.positionPanelForOpen()
+        },
+      })
+    }
     this.applySettingsState()
     this.refreshFromCache()
     this.syncScrollBinding()
@@ -341,6 +361,27 @@ export class FloatingTocWidget extends Component {
       this.closeFromTouch()
     })
 
+    // Track touch drag slop on the rail so scrolling/swiping never triggers an accidental TOC open.
+    this.registerDomEvent(this.rail, 'pointerdown', e => {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      if (this.railTouch !== null) {
+        this.railTouch.multi = true
+        return
+      }
+      if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+        this.railTouch = { x: e.clientX, y: e.clientY, moved: false, multi: false }
+      }
+    })
+    this.registerDomEvent(this.rail, 'pointermove', e => {
+      if (!this.railTouch || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return
+      if (Math.hypot(e.clientX - this.railTouch.x, e.clientY - this.railTouch.y) > RAIL_TAP_SLOP_PX) {
+        this.railTouch.moved = true
+      }
+    })
+    this.registerDomEvent(this.rail, 'pointercancel', () => {
+      this.railTouch = null
+    })
+
     // Instant expansion on rail hover (desktop mouse only; touch never auto-collapses from synthetic hover)
     this.registerDomEvent(this.rail, 'mouseenter', e => {
       if (this.isTouchInteraction()) return
@@ -351,10 +392,42 @@ export class FloatingTocWidget extends Component {
     })
 
     this.registerDomEvent(this.rail, 'click', e => {
+      if (!this.consumeRailTapAllowed()) return
       if ((this.hooks.settings().trigger === 'click' || this.isTouchInteraction()) && !this.expanded) {
         e.stopPropagation()
         this.setExpanded(true, e.clientY)
       }
+    })
+
+    this.registerDomEvent(this.panel, 'pointerdown', e => {
+      if (e.pointerType !== 'touch' || !this.expanded || this.isPinned()) {
+        this.panelSwipe = null
+        return
+      }
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('input, textarea')) {
+        this.panelSwipe = null
+        return
+      }
+      if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+        this.panelSwipe = { x: e.clientX, y: e.clientY, id: e.pointerId }
+      }
+    })
+    this.registerDomEvent(this.panel, 'pointerup', e => {
+      const start = this.panelSwipe
+      this.panelSwipe = null
+      if (!start || start.id !== e.pointerId || !this.expanded || this.isPinned()) return
+      if (typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return
+      const dx = e.clientX - start.x
+      const dy = e.clientY - start.y
+      if (Math.abs(dx) < PANEL_DISMISS_SWIPE_PX || Math.abs(dx) <= Math.abs(dy) * 1.6) return
+      const pos = this.hooks.settings().position
+      if ((pos === 'right' && dx > 0) || (pos === 'left' && dx < 0)) {
+        this.closeFromTouch()
+      }
+    })
+    this.registerDomEvent(this.panel, 'pointercancel', () => {
+      this.panelSwipe = null
     })
 
     this.registerDomEvent(this.panel, 'mouseenter', () => {
@@ -494,6 +567,7 @@ export class FloatingTocWidget extends Component {
       this.syncDepthSlider()
       this.renderList()
     }
+    if (this.expanded) this.syncListOverflow()
   }
 
   syncMindmapStyle(style: MindmapStyle): void {
@@ -609,10 +683,12 @@ export class FloatingTocWidget extends Component {
       },
     })
     this.panel.addClass('has-popover')
-    const containerH = this.root.getBoundingClientRect?.().height || this.root.clientHeight || 0
-    const popH = this.stylePopover.el.offsetHeight || 420
-    const offset = computePopoverTopOffset(this.lockedPanelTop, popH, containerH)
-    this.stylePopover.el.setCssProps({ '--om-toc-pop-top': `${offset}px` })
+    if (!this.root.hasClass('is-popover-inline')) {
+      const containerH = this.root.getBoundingClientRect?.().height || this.root.clientHeight || 0
+      const popH = this.stylePopover.el.offsetHeight || 420
+      const offset = computePopoverTopOffset(this.lockedPanelTop, popH, containerH)
+      this.stylePopover.el.setCssProps({ '--om-toc-pop-top': `${offset}px` })
+    }
   }
 
   closeStylePopover(): void {
@@ -630,10 +706,14 @@ export class FloatingTocWidget extends Component {
     if (scroller === this.boundScroller) return
     if (this.boundScroller && typeof this.boundScroller.removeEventListener === 'function') {
       this.boundScroller.removeEventListener('scroll', this.onScrollEvent)
+      this.boundScroller.removeEventListener('touchstart', this.onUserScrollIntent)
+      this.boundScroller.removeEventListener('wheel', this.onUserScrollIntent)
     }
     this.boundScroller = scroller
     if (scroller && typeof scroller.addEventListener === 'function') {
       scroller.addEventListener('scroll', this.onScrollEvent, { passive: true })
+      scroller.addEventListener('touchstart', this.onUserScrollIntent, { passive: true })
+      scroller.addEventListener('wheel', this.onUserScrollIntent, { passive: true })
     }
     this.syncViewportNow()
   }
@@ -648,6 +728,8 @@ export class FloatingTocWidget extends Component {
     }
     if (this.boundScroller && typeof this.boundScroller.removeEventListener === 'function') {
       this.boundScroller.removeEventListener('scroll', this.onScrollEvent)
+      this.boundScroller.removeEventListener('touchstart', this.onUserScrollIntent)
+      this.boundScroller.removeEventListener('wheel', this.onUserScrollIntent)
     }
     this.boundScroller = null
     const win = this.win()
@@ -657,6 +739,8 @@ export class FloatingTocWidget extends Component {
     this.resizeObserver = null
     this.modeObserver?.disconnect()
     this.modeObserver = null
+    this.insetTracker?.destroy()
+    this.insetTracker = null
     this.closeStylePopover()
     this.revealer.dispose()
     this.markElements.clear()
@@ -789,6 +873,7 @@ export class FloatingTocWidget extends Component {
       railCenterY,
       panelHeight,
       pointerY,
+      ...(Platform.isMobile ? { safeTop: 8, safeBottom: 8 } : {}),
     })
     this.lockedPanelTop = top
     this.panel.setCssProps({
@@ -858,7 +943,7 @@ export class FloatingTocWidget extends Component {
     const tooFew = this.headings.length < s.minHeadings
     const mobileHidden = Platform.isMobile && !s.showOnMobile
     const hidden = !s.enabled || narrow || tooFew || mobileHidden
-    const compactMobile = Platform.isMobile || (this.paneWidth > 0 && this.paneWidth < 500)
+    const compactMobile = Platform.isMobile
     this.root.toggleClass('is-hidden', hidden)
     this.root.toggleClass('is-mobile-compact', compactMobile)
     this.minimalBar.toggleClass('is-hidden', !(s.minimalMode && this.isTouchUi()))
@@ -893,6 +978,13 @@ export class FloatingTocWidget extends Component {
     this.syncViewportNow()
   }
 
+  private consumeRailTapAllowed(): boolean {
+    const state = this.railTouch
+    this.railTouch = null
+    if (state && (state.moved || state.multi)) return false
+    return true
+  }
+
   private renderRail(): void {
     for (const mark of this.markElements.values()) mark.remove()
     this.markElements.clear()
@@ -910,6 +1002,7 @@ export class FloatingTocWidget extends Component {
       })
       mark.addEventListener('click', e => {
         e.stopPropagation()
+        if (!this.consumeRailTapAllowed()) return
         if (this.isTouchInteraction()) {
           if (!this.expanded) this.setExpanded(true, e.clientY)
           return

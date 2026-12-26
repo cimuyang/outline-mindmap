@@ -13,8 +13,19 @@ import {
 } from '../toc/types'
 import type { SearchState } from '../view/search'
 import { normalizeOpenAsData, type NoteMode, type OpenAsData } from './OpenAsStore'
-import { normalizeViewPreferences, type ViewPreferenceData, type ViewPreferences } from './ViewPreferences'
+import {
+  DEFAULT_WHEEL_BINDINGS,
+  normalizeViewPreferences,
+  normalizeWheelAction,
+  normalizeWheelBindings,
+  type ViewPreferenceData,
+  type ViewPreferences,
+  type WheelAction,
+  type WheelBindings,
+} from './ViewPreferences'
 import { defaultStyleData, normalizeStyleData, type StyleData, type StyleStore } from './StyleStore'
+
+export { DEFAULT_WHEEL_BINDINGS, type WheelAction, type WheelBindings }
 
 export type DefaultLockMode = 'off' | 'mobile' | 'always'
 
@@ -24,6 +35,7 @@ export interface MindmapSettings {
   bodyDefaultMode: 'floating' | 'docked'
   clickToJump: boolean
   followCursor: boolean
+  wheel: WheelBindings
   showZoomIndicator: boolean
   defaultLock: DefaultLockMode
   lockFile: boolean
@@ -46,6 +58,7 @@ export const DEFAULT_SETTINGS: MindmapSettings = {
   bodyDefaultMode: 'floating',
   clickToJump: true,
   followCursor: true,
+  wheel: { ...DEFAULT_WHEEL_BINDINGS },
   showZoomIndicator: true,
   defaultLock: 'mobile',
   lockFile: false,
@@ -76,6 +89,7 @@ export function normalizeSettings(raw: unknown): MindmapSettings {
     bodyDefaultMode: o['bodyDefaultMode'] === 'docked' ? 'docked' : 'floating',
     clickToJump: bool('clickToJump', DEFAULT_SETTINGS.clickToJump),
     followCursor: bool('followCursor', DEFAULT_SETTINGS.followCursor),
+    wheel: normalizeWheelBindings(o['wheel']),
     showZoomIndicator: bool('showZoomIndicator', DEFAULT_SETTINGS.showZoomIndicator),
     defaultLock,
     mapMode: o['mapMode'] === 'follow' || o['mapMode'] === 'fixed' || o['mapMode'] === 'independent'
@@ -254,6 +268,70 @@ export class MindmapSettingTab extends PluginSettingTab {
         items: [
           this.toggle('settings.clickToJump', 'settings.clickToJumpDesc', 'clickToJump'),
           this.toggle('settings.followCursor', 'settings.followCursorDesc', 'followCursor'),
+          {
+            name: t('settings.wheel'),
+            desc: t('settings.wheelDesc'),
+            render: row => {
+              row.settingEl.addClass('om-wheel-setting')
+              const grid = row.controlEl.createDiv({ cls: 'om-wheel-grid' })
+              const slots: Array<{ key: keyof WheelBindings; label: MsgKey }> = [
+                { key: 'plain', label: 'settings.wheelPlain' },
+                { key: 'ctrl', label: 'settings.wheelCtrl' },
+                { key: 'shift', label: 'settings.wheelShift' },
+              ]
+              const options: Array<{ value: WheelAction; label: MsgKey }> = [
+                { value: 'pan-y', label: 'settings.wheelPanY' },
+                { value: 'zoom', label: 'settings.wheelZoom' },
+                { value: 'pan-x', label: 'settings.wheelPanX' },
+              ]
+              const selects = new Map<keyof WheelBindings, HTMLSelectElement>()
+              let resetBtn!: HTMLButtonElement
+
+              const isDefault = (): boolean =>
+                s.wheel.plain === DEFAULT_WHEEL_BINDINGS.plain &&
+                s.wheel.ctrl === DEFAULT_WHEEL_BINDINGS.ctrl &&
+                s.wheel.shift === DEFAULT_WHEEL_BINDINGS.shift
+
+              const syncReset = (): void => {
+                resetBtn.hidden = isDefault()
+              }
+
+              for (const slot of slots) {
+                const wrap = grid.createDiv({ cls: 'om-wheel-slot' })
+                wrap.createSpan({ cls: 'om-wheel-key', text: t(slot.label) })
+                const select = wrap.createEl('select', {
+                  cls: 'dropdown om-wheel-select',
+                  attr: { 'aria-label': t(slot.label) },
+                })
+                for (const opt of options) {
+                  select.createEl('option', { text: t(opt.label), attr: { value: opt.value } })
+                }
+                select.value = s.wheel[slot.key]
+                select.addEventListener('change', () => {
+                  const next = normalizeWheelAction(select.value, DEFAULT_WHEEL_BINDINGS[slot.key])
+                  s.wheel = { ...s.wheel, [slot.key]: next }
+                  syncReset()
+                  this.host.refreshViewUi?.()
+                  void this.host.saveSettings()
+                })
+                selects.set(slot.key, select)
+              }
+
+              resetBtn = grid.createEl('button', {
+                cls: 'om-wheel-reset',
+                text: t('settings.wheelReset'),
+                attr: { type: 'button' },
+              })
+              resetBtn.addEventListener('click', () => {
+                s.wheel = { ...DEFAULT_WHEEL_BINDINGS }
+                for (const [k, sel] of selects) sel.value = s.wheel[k]
+                syncReset()
+                this.host.refreshViewUi?.()
+                void this.host.saveSettings()
+              })
+              syncReset()
+            },
+          },
           {
             name: t('settings.defaultLock'),
             desc: t('settings.defaultLockDesc'),

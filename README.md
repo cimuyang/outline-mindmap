@@ -54,7 +54,7 @@ No proprietary syntax. No hidden markers cluttering your files.
 
 ![Outline Mindmap interface and feature overview](demo1.png)
 
-*Note: The overview image and demo above were captured on an earlier release; v1.3.14’s mobile touch overhaul, default locking, and mobile Floating TOC/Body Card polish—along with v1.3.13’s Floating TOC and v1.3.12’s features—are described below.*
+*Note: The overview image and demo above were captured on an earlier release; features added in v1.3.12–v1.3.16 (including Floating TOC, mobile safe-area & touch polish, and customizable mouse wheel gestures) are described below.*
 
 </details>
 
@@ -119,7 +119,7 @@ Once the plugin is enabled, get into flow in under a minute:
 
 | Action | How |
 | --- | --- |
-| **Pan & zoom** | Drag empty space or scroll to pan; `Mod + Wheel` zooms at the cursor. Single-finger panning anywhere (without accidental node drags) and pinch-zoom on touch screens. Wide panes also show a subtle `- 100% +` corner indicator (click `%` to reset to `100%`; toggleable in settings). |
+| **Pan & zoom** | Drag empty space or scroll to pan; `Mod + Wheel` zooms at the cursor and `Shift + Wheel` scrolls horizontally — all three gestures are customizable under **Settings → Interaction & hotkeys → Mouse wheel gestures**. Single-finger panning anywhere with smooth momentum inertia and pinch-zoom on touch screens. Wide panes also show a subtle `- 100% +` corner indicator (click `%` to reset to `100%`; toggleable in settings). |
 | **Arrow navigation** | `↑` / `↓` move between siblings; `←` / `→` adapt to each branch’s growth direction to step into children or collapse/return to parent. |
 | **Create nodes** | `Enter` adds a sibling; `Tab` adds a child; double-click empty canvas space for a new H1 root, or right-click empty canvas → **New heading by level (`H1–H6`)**. |
 | **Rename & cancel** | Double-click a node or press `F2` to edit its raw Markdown title. `Enter` / `Tab` while typing commits and creates the next node; `Shift + Enter` finishes; `Esc` cancels cleanly. |
@@ -186,6 +186,7 @@ Once the plugin is enabled, get into flow in under a minute:
 | **Floating table of contents** | Minimalist directory mode | Off by default (softly dimmed when disabled). Hides header buttons, progress bar, and slider for a pure heading list. |
 | **Interaction & hotkeys** | Click node to jump to note | On by default. Clicking a node scrolls and highlights its heading in any visible note. |
 | **Interaction & hotkeys** | Follow note cursor in mindmap | On by default. Keeps current zoom and centers the active branch as the editor cursor moves or Reading view scrolls. |
+| **Interaction & hotkeys** | Mouse wheel gestures | Customize plain **Wheel**, **Ctrl / ⌘ + Wheel**, and **Shift + Wheel** actions independently (defaults: **Scroll vertically**, **Zoom canvas**, **Scroll horizontally**). |
 | **Interaction & hotkeys** | Lock mindmaps by default | Defaults to **Mobile only** (**Off** / **Mobile only** / **Always on**); supports per-note manual override anytime. |
 | **Interaction & hotkeys** | Show canvas zoom indicator | On by default. Displays a subtle `- 100% +` readout in the bottom-left corner on wide panes. |
 | **Interaction & hotkeys** | Graceful animation | On by default. Animates layout changes smoothly (auto-disabled above 250 nodes or reduced motion). |
@@ -199,6 +200,12 @@ Once the plugin is enabled, get into flow in under a minute:
 
 ## Recent Updates
 
+- **1.3.16** — Unified mobile safe-area & keyboard engine, Floating TOC anti-flicker/anti-misfire, customizable mouse wheel gestures (Issue #13) & visual polish:
+  - **Zero overlap across iOS & Android**: Unified `MobileInsetTracker` dynamically measures Obsidian’s floating/native bottom navbar, top headers, landscape safe areas, and exact `visualViewport` overlap against the host container—eliminating bottom bar collisions, Android main-tab double keyboard offsets (overlapping inline edit pills / clipped Body Cards), and desktop narrow split-pane false triggers without double-counting Home Indicator padding;
+  - **Full-height mobile Body Card editing & keyboard-synced focus**: Mobile pinned Body Cards drop `min-height: 220px` and fill the full space above the soft keyboard when typing; inline node editing automatically re-centers cleanly above the edit pill after the keyboard opens or resizes the pane;
+  - **Floating TOC anti-flicker & anti-misfire**: Decoupled `measureEl` (`view.contentEl`) from `targetEl` (`.om-toc`) to eliminate the 60fps ResizeObserver flicker loop; aligned active heading probe thresholds (`132px` mobile / `96px` desktop) past jump landing margins with an `850ms` jump lock (released immediately on manual scroll) so clicked headings never snap back; added `10px` rail tap-slop guard, narrower mobile rail hit padding, and outward swipe-to-dismiss;
+  - **Customizable mouse wheel gestures (Issue #13)**: Independently configure plain **Wheel**, **Ctrl / ⌘ + Wheel**, and **Shift + Wheel** (**Scroll vertically** / **Zoom canvas** / **Scroll horizontally**, with one-click reset), plus `deltaMode` line/page normalization, cached wheel rects, and macOS OS-swapped `Shift + Wheel` support;
+  - **Fluid physics, swipe isolation & visual craft**: Blocked inner-canvas horizontal swipes from accidentally opening Obsidian Mobile side drawers (preserving 24px edge swipes); tuned pan threshold (`10px`) and long-press lift (`360ms`); added single-finger touch momentum inertia, smooth zoom button animations, exception-safe pointer capture, full-width narrow-pane (`≤520px`) search row, unified frosted-glass floating HUDs, optical double-ring selection halo, tinted collapse toggles, rounded SVG connectors, dark-mode palette polish, smart floating Body Card flipping & `Esc` close, inherited swatch reset, Focus Mode fold scoping, and calm expand/collapse.
 - **1.3.14** — Mobile touch overhaul & core polish:
   - **Touch gestures & adaptive action bar**: Single-finger panning anywhere on the canvas, atomic two-finger pinch-zoom & pan, and `280ms` node long-press to lift-drag or open context menus; selecting a node reveals a bottom glass pill (**Edit**, **Child**, **Sibling**, **Body**/**Focus**, **Fold/Unfold**, **More**, or one-tap **Unlock**); inline editing auto-zooms into the upper viewport, avoids the virtual keyboard, and respects IME composition;
   - **Default lock policy & reliable mobile unlock**: Added **Lock mindmaps by default** (**Off** / **Mobile only** / **Always on**); mobile mindmaps are never hard-locked by background Reading-view tabs and can always be unlocked reliably;

@@ -8,6 +8,32 @@ export interface ViewportState {
 }
 
 export type LockOverride = 'unlocked'
+export type WheelAction = 'pan-y' | 'pan-x' | 'zoom'
+
+export interface WheelBindings {
+  plain: WheelAction
+  ctrl: WheelAction
+  shift: WheelAction
+}
+
+export const DEFAULT_WHEEL_BINDINGS: WheelBindings = {
+  plain: 'pan-y',
+  ctrl: 'zoom',
+  shift: 'pan-x',
+}
+
+export function normalizeWheelAction(raw: unknown, fallback: WheelAction): WheelAction {
+  return raw === 'pan-y' || raw === 'pan-x' || raw === 'zoom' ? raw : fallback
+}
+
+export function normalizeWheelBindings(raw: unknown): WheelBindings {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  return {
+    plain: normalizeWheelAction(o['plain'], DEFAULT_WHEEL_BINDINGS.plain),
+    ctrl: normalizeWheelAction(o['ctrl'], DEFAULT_WHEEL_BINDINGS.ctrl),
+    shift: normalizeWheelAction(o['shift'], DEFAULT_WHEEL_BINDINGS.shift),
+  }
+}
 
 export interface ViewPreference {
   locked: boolean

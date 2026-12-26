@@ -116,7 +116,8 @@ export function activeViewportState(
     const rect = typeof scroller.getBoundingClientRect === 'function'
       ? scroller.getBoundingClientRect()
       : null
-    const threshold = rect ? (atBottom ? rect.bottom - 36 : rect.top + 88) : null
+    const topThreshold = Platform.isMobile ? 132 : 96
+    const threshold = rect ? (atBottom ? rect.bottom - 36 : rect.top + topThreshold) : null
 
     let bestLine = -1
     if (threshold !== null) {
@@ -187,9 +188,10 @@ export function activeViewportState(
     const progress = maxScroll > 0 ? clamp01(scrollTop / maxScroll) : 0
     if (scrollTop <= 2) return { line: 0, progress }
     const atBottom = maxScroll > 0 && scrollTop >= maxScroll - 4
+    const topProbe = Platform.isMobile ? 132 : 96
     const probeHeight = atBottom
       ? Math.max(0, scrollTop + clientHeight * 0.85)
-      : Math.max(0, scrollTop + Math.min(88, Math.max(32, clientHeight * 0.16)))
+      : Math.max(0, scrollTop + Math.min(topProbe, Math.max(40, clientHeight * 0.22)))
     try {
       const block = cm.lineBlockAtHeight(probeHeight)
       const line = cm.state.doc.lineAt(block.from).number - 1
