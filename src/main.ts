@@ -6,11 +6,13 @@ import { t, type MsgKey } from './i18n'
 import { OpenAsStore, type NoteMode } from './settings/OpenAsStore'
 import {
   MindmapSettingTab,
+  compactSettingsForSave,
   normalizeSettings,
   type MindmapHost,
   type MindmapSettings,
 } from './settings/SettingsTab'
 import { StyleStore } from './settings/StyleStore'
+import { createLocalViewportStore } from './settings/localState'
 import { ViewPreferences } from './settings/ViewPreferences'
 import { migrateBodyDrafts, removeBodyDrafts } from './view/BodyWorkspace'
 import { FloatingTocManager } from './toc/FloatingTocManager'
@@ -157,6 +159,7 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
       ['search', t('command.search')],
       ['focus-branch', t('command.focusBranch')],
       ['exit-focus', t('command.exitFocus')],
+      ['toggle-all-bodies', t('command.toggleAllBodies')],
       ...[1, 2, 3, 4, 5, 6].map(level => [`level-${level}`, t('command.level', level)] as const),
     ]
     for (const [id, name] of viewActions) {
@@ -223,15 +226,13 @@ export default class OutlineMindmapPlugin extends Plugin implements MindmapHost 
     }
     this.styles = new StyleStore(this.settings.styles, persist)
     this.openAs = new OpenAsStore(this.settings.openAs, persist)
-    this.preferences = new ViewPreferences(this.settings.views, persist)
+    this.preferences = new ViewPreferences(this.settings.views, persist, createLocalViewportStore(this.app))
     const preferences = this.preferences
     this.register(() => preferences.flush())
   }
 
   async saveSettings(): Promise<void> {
-    const snapshot = typeof structuredClone === 'function'
-      ? structuredClone(this.settings)
-      : (JSON.parse(JSON.stringify(this.settings)) as MindmapSettings)
+    const snapshot = compactSettingsForSave(this.settings, true)
     const write = this.settingsWrite.catch(() => {}).then(() => this.saveData(snapshot))
     this.settingsWrite = write
     await write

@@ -7,7 +7,32 @@ export interface ViewportState {
   y: number
 }
 
+export interface LocalViewportEntry {
+  m?: ViewportState
+  s?: ViewportState
+  t: number
+}
+
+export interface LocalViewportStore {
+  get(path: string, slot: ViewportSlot): ViewportState | undefined
+  set(path: string, slot: ViewportSlot, viewport: ViewportState): void
+  clearAll(): boolean
+  rename(oldPath: string, newPath: string): boolean
+  remove(path: string): boolean
+  pruneMissing(existingPaths: ReadonlySet<string>): boolean
+  flush?(): void
+}
+
+export function roundViewport(vp: ViewportState): ViewportState {
+  return {
+    scale: Math.round(vp.scale * 1000) / 1000,
+    x: Math.round(vp.x * 10) / 10,
+    y: Math.round(vp.y * 10) / 10,
+  }
+}
+
 export type LockOverride = 'unlocked'
+export type ViewportSlot = 'main' | 'sidebar'
 export type WheelAction = 'pan-y' | 'pan-x' | 'zoom'
 
 export interface WheelBindings {
@@ -39,6 +64,7 @@ export interface ViewPreference {
   locked: boolean
   lockOverride?: LockOverride
   viewport?: ViewportState
+  sidebarViewport?: ViewportState
   level?: number
 }
 
@@ -70,11 +96,13 @@ export function normalizeViewPreferences(raw: unknown): ViewPreferenceData {
     const locked = entry.locked === true || entry.lockOverride === 'locked'
     const lockOverride = locked ? undefined : normalizeLockOverride(entry.lockOverride)
     const viewport = normalizeViewport(entry.viewport)
+    const sidebarViewport = normalizeViewport(entry.sidebarViewport)
     const level = normalizeLevel(entry.level)
-    if (!locked && lockOverride === undefined && !viewport && level === undefined) continue
+    if (!locked && lockOverride === undefined && !viewport && !sidebarViewport && level === undefined) continue
     const next: ViewPreference = { locked }
     if (lockOverride !== undefined) next.lockOverride = lockOverride
     if (viewport) next.viewport = viewport
+    if (sidebarViewport) next.sidebarViewport = sidebarViewport
     if (level !== undefined) next.level = level
     data[path] = next
   }
@@ -86,7 +114,34 @@ export class ViewPreferences {
   private readonly listeners = new Set<() => void>()
   private timer: number | null = null
 
-  constructor(private readonly data: ViewPreferenceData, private readonly persist: () => void) {}
+  constructor(
+    private readonly data: ViewPreferenceData,
+    private readonly persist: () => void,
+    private readonly localViewports?: LocalViewportStore,
+  ) {
+    if (localViewports) this.migrateLegacyViewports(localViewports)
+  }
+
+  private migrateLegacyViewports(store: LocalViewportStore): void {
+    let migrated = false
+    for (const [path, entry] of Object.entries(this.data)) {
+      if (!entry.viewport && !entry.sidebarViewport) continue
+      migrated = true
+      if (entry.viewport && !store.get(path, 'main')) store.set(path, 'main', entry.viewport)
+      if (entry.sidebarViewport && !store.get(path, 'sidebar')) store.set(path, 'sidebar', entry.sidebarViewport)
+      this.writeEntry(path, {
+        locked: entry.locked,
+        lockOverride: entry.lockOverride,
+        viewport: undefined,
+        sidebarViewport: undefined,
+        level: entry.level,
+      })
+    }
+    if (migrated) {
+      store.flush?.()
+      this.persist()
+    }
+  }
 
   isLocked(path: string, defaultLocked = false): boolean {
     const entry = this.data[path]
@@ -95,8 +150,10 @@ export class ViewPreferences {
     return defaultLocked
   }
 
-  viewportFor(path: string): ViewportState | undefined {
-    const viewport = this.data[path]?.viewport
+  viewportFor(path: string, slot: ViewportSlot = 'main'): ViewportState | undefined {
+    if (this.localViewports) return this.localViewports.get(path, slot)
+    const entry = this.data[path]
+    const viewport = slot === 'sidebar' ? entry?.sidebarViewport : entry?.viewport
     return viewport ? { ...viewport } : undefined
   }
 
@@ -113,7 +170,13 @@ export class ViewPreferences {
       if (locked) nextLocked = true
       else nextOverride = 'unlocked'
     }
-    this.writeEntry(path, nextLocked, nextOverride, prev?.viewport, prev?.level)
+    this.writeEntry(path, {
+      locked: nextLocked,
+      lockOverride: nextOverride,
+      viewport: prev?.viewport,
+      sidebarViewport: prev?.sidebarViewport,
+      level: prev?.level,
+    })
     this.saveNow()
     this.emit()
   }
@@ -122,23 +185,63 @@ export class ViewPreferences {
     const clean = normalizeLevel(level)
     if (this.data[path]?.level === clean) return
     const prev = this.data[path]
-    this.writeEntry(path, prev?.locked === true, prev?.lockOverride, prev?.viewport, clean)
+    this.writeEntry(path, {
+      locked: prev?.locked === true,
+      lockOverride: prev?.lockOverride,
+      viewport: prev?.viewport,
+      sidebarViewport: prev?.sidebarViewport,
+      level: clean,
+    })
     this.saveNow()
   }
 
   /** Mutate immediately, coalesce disk writes. A closing background view never overwrites this. */
-  rememberViewport(path: string, raw: ViewportState): void {
+  rememberViewport(path: string, raw: ViewportState, slot: ViewportSlot = 'main'): void {
     const viewport = normalizeViewport(raw)
     if (!viewport) return
+    const rounded = roundViewport(viewport)
+    if (this.localViewports) {
+      this.localViewports.set(path, slot, rounded)
+      return
+    }
     const prev = this.data[path]
-    if (prev?.viewport && prev.viewport.scale === viewport.scale &&
-        prev.viewport.x === viewport.x && prev.viewport.y === viewport.y) return
-    this.writeEntry(path, prev?.locked === true, prev?.lockOverride, viewport, prev?.level)
+    const current = slot === 'sidebar' ? prev?.sidebarViewport : prev?.viewport
+    if (current && current.scale === rounded.scale &&
+        current.x === rounded.x && current.y === rounded.y) return
+    this.writeEntry(path, {
+      locked: prev?.locked === true,
+      lockOverride: prev?.lockOverride,
+      viewport: slot === 'sidebar' ? prev?.viewport : rounded,
+      sidebarViewport: slot === 'sidebar' ? rounded : prev?.sidebarViewport,
+      level: prev?.level,
+    })
     if (this.timer !== null) window.clearTimeout(this.timer)
     this.timer = window.setTimeout(() => this.flush(), 250)
   }
 
+  clearAllViewports(): boolean {
+    let changed = this.localViewports?.clearAll() ?? false
+    let dataChanged = false
+    for (const [key, entry] of Object.entries(this.data)) {
+      if (!entry.viewport && !entry.sidebarViewport) continue
+      dataChanged = true
+      this.writeEntry(key, {
+        locked: entry.locked,
+        lockOverride: entry.lockOverride,
+        viewport: undefined,
+        sidebarViewport: undefined,
+        level: entry.level,
+      })
+    }
+    if (dataChanged) {
+      changed = true
+      this.saveNow()
+    }
+    return changed
+  }
+
   pruneMissing(existingPaths: ReadonlySet<string>): boolean {
+    const localChanged = this.localViewports?.pruneMissing(existingPaths) ?? false
     let changed = false
     for (const key of Object.keys(this.data)) {
       if (existingPaths.has(key)) continue
@@ -146,21 +249,21 @@ export class ViewPreferences {
       changed = true
     }
     if (changed) this.saveNow()
-    return changed
+    return changed || localChanged
   }
 
   rename(oldPath: string, newPath: string): void {
-    if (renamePathMap(this.data, oldPath, newPath)) {
-      this.saveNow()
-      this.emit()
-    }
+    const localChanged = this.localViewports?.rename(oldPath, newPath) ?? false
+    const dataChanged = renamePathMap(this.data, oldPath, newPath)
+    if (dataChanged) this.saveNow()
+    if (dataChanged || localChanged) this.emit()
   }
 
   remove(path: string): void {
-    if (removePathMap(this.data, path)) {
-      this.saveNow()
-      this.emit()
-    }
+    const localChanged = this.localViewports?.remove(path) ?? false
+    const dataChanged = removePathMap(this.data, path)
+    if (dataChanged) this.saveNow()
+    if (dataChanged || localChanged) this.emit()
   }
 
   subscribe(listener: () => void): () => void {
@@ -169,24 +272,30 @@ export class ViewPreferences {
   }
 
   flush(): void {
+    this.localViewports?.flush?.()
     if (this.timer === null) return
     this.saveNow()
   }
 
   private writeEntry(
     path: string,
-    locked: boolean,
-    lockOverride: LockOverride | undefined,
-    viewport: ViewportState | undefined,
-    level: number | undefined,
+    fields: {
+      locked: boolean
+      lockOverride: LockOverride | undefined
+      viewport: ViewportState | undefined
+      sidebarViewport: ViewportState | undefined
+      level: number | undefined
+    },
   ): void {
-    if (!locked && lockOverride === undefined && !viewport && level === undefined) {
+    const { locked, lockOverride, viewport, sidebarViewport, level } = fields
+    if (!locked && lockOverride === undefined && !viewport && !sidebarViewport && level === undefined) {
       delete this.data[path]
       return
     }
     const next: ViewPreference = { locked }
     if (lockOverride !== undefined) next.lockOverride = lockOverride
     if (viewport) next.viewport = viewport
+    if (sidebarViewport) next.sidebarViewport = sidebarViewport
     if (level !== undefined) next.level = level
     this.data[path] = next
   }

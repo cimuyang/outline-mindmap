@@ -6,6 +6,7 @@ import { plainText } from './inline'
 export interface CanvasSearchHooks {
   tree: () => MindTree | null
   focusRootId?: () => string | null
+  bodyTextFor?: (node: MindNode) => string
   onRevealNode?: (id: string) => void
   onChange: (matches: ReadonlyMap<string, readonly string[]>, focusId: string | null) => void
   onClose: () => void
@@ -32,7 +33,7 @@ export class CanvasSearch {
 
     this.input = this.el.createEl('input', {
       cls: 'om-canvas-search-input',
-      attr: { type: 'text', placeholder: t('search.placeholder'), 'aria-label': t('search.placeholder') },
+      attr: { type: 'text', placeholder: t('search.placeholder') },
     })
     this.countEl = this.el.createSpan({ cls: 'om-canvas-search-count' })
 
@@ -112,7 +113,10 @@ export class CanvasSearch {
     const includeHidden = typeof this.hooks.onRevealNode === 'function'
     if (tree && needle) {
       const check = (node: MindNode): void => {
-        if ((includeHidden || !node.viewHidden) && plainText(node.text).toLowerCase().includes(needle)) {
+        if (!includeHidden && node.viewHidden) return
+        const titleHit = plainText(node.text).toLowerCase().includes(needle)
+        const bodyHit = !titleHit && Boolean(this.hooks.bodyTextFor?.(node)?.toLowerCase().includes(needle))
+        if (titleHit || bodyHit) {
           this.hits.push(node.id)
         }
       }

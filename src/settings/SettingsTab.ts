@@ -23,16 +23,30 @@ import {
   type WheelAction,
   type WheelBindings,
 } from './ViewPreferences'
-import { defaultStyleData, normalizeStyleData, type StyleData, type StyleStore } from './StyleStore'
+import { compactStyleData, defaultStyleData, normalizeStyleData, type StyleData, type StyleStore } from './StyleStore'
 
 export { DEFAULT_WHEEL_BINDINGS, type WheelAction, type WheelBindings }
 
 export type DefaultLockMode = 'off' | 'mobile' | 'always'
+export type BodyDefaultMode = 'inline' | 'floating' | 'docked'
+
+export const CARD_SIZE_LIMITS = {
+  width: { min: 200, max: 560, step: 10 },
+  maxHeight: { min: 100, max: 600, step: 10 },
+} as const
+
+export const CARD_SIZE_PRESETS = [
+  { key: 'settings.cardPresetCompact', width: 240, maxHeight: 160 },
+  { key: 'settings.cardPresetStandard', width: 300, maxHeight: 220 },
+  { key: 'settings.cardPresetSpacious', width: 380, maxHeight: 320 },
+] as const
 
 export interface MindmapSettings {
   showDocRoot: boolean
   nodeBody: boolean
-  bodyDefaultMode: 'floating' | 'docked'
+  bodyDefaultMode: BodyDefaultMode
+  cardWidth: number
+  cardMaxHeight: number
   clickToJump: boolean
   followCursor: boolean
   wheel: WheelBindings
@@ -56,6 +70,8 @@ export const DEFAULT_SETTINGS: MindmapSettings = {
   showDocRoot: false,
   nodeBody: false,
   bodyDefaultMode: 'floating',
+  cardWidth: 300,
+  cardMaxHeight: 220,
   clickToJump: true,
   followCursor: true,
   wheel: { ...DEFAULT_WHEEL_BINDINGS },
@@ -75,6 +91,12 @@ export const DEFAULT_SETTINGS: MindmapSettings = {
   views: {},
 }
 
+function clampCardDim(raw: unknown, fallback: number, limits: { min: number; max: number }): number {
+  return typeof raw === 'number' && Number.isFinite(raw)
+    ? Math.min(limits.max, Math.max(limits.min, Math.round(raw)))
+    : fallback
+}
+
 export function normalizeSettings(raw: unknown): MindmapSettings {
   const o = (raw ?? {}) as Record<string, unknown>
   const bool = (key: keyof MindmapSettings, fallback: boolean): boolean =>
@@ -83,10 +105,16 @@ export function normalizeSettings(raw: unknown): MindmapSettings {
     o['defaultLock'] === 'off' || o['defaultLock'] === 'mobile' || o['defaultLock'] === 'always'
       ? o['defaultLock']
       : DEFAULT_SETTINGS.defaultLock
+  const bodyDefaultMode: BodyDefaultMode =
+    o['bodyDefaultMode'] === 'inline' || o['bodyDefaultMode'] === 'floating' || o['bodyDefaultMode'] === 'docked'
+      ? o['bodyDefaultMode']
+      : DEFAULT_SETTINGS.bodyDefaultMode
   return {
     showDocRoot: bool('showDocRoot', DEFAULT_SETTINGS.showDocRoot),
     nodeBody: bool('nodeBody', DEFAULT_SETTINGS.nodeBody),
-    bodyDefaultMode: o['bodyDefaultMode'] === 'docked' ? 'docked' : 'floating',
+    bodyDefaultMode,
+    cardWidth: clampCardDim(o['cardWidth'], DEFAULT_SETTINGS.cardWidth, CARD_SIZE_LIMITS.width),
+    cardMaxHeight: clampCardDim(o['cardMaxHeight'], DEFAULT_SETTINGS.cardMaxHeight, CARD_SIZE_LIMITS.maxHeight),
     clickToJump: bool('clickToJump', DEFAULT_SETTINGS.clickToJump),
     followCursor: bool('followCursor', DEFAULT_SETTINGS.followCursor),
     wheel: normalizeWheelBindings(o['wheel']),
@@ -105,6 +133,37 @@ export function normalizeSettings(raw: unknown): MindmapSettings {
     styles: normalizeStyleData(o['styles']),
     openAs: normalizeOpenAsData(o['openAs']),
     views: normalizeViewPreferences(o['views']),
+  }
+}
+
+/**
+ * Produce a lean plain object for data.json:
+ * - per-file styles stored as sparse diffs vs defaults
+ * - default `locked: false` omitted from view entries
+ * - local device viewports stripped when stored in LocalViewportStore
+ */
+export function compactSettingsForSave(
+  settings: MindmapSettings,
+  stripLocalViewports = false,
+): Record<string, unknown> {
+  const views: Record<string, Record<string, unknown>> = {}
+  for (const [path, entry] of Object.entries(settings.views)) {
+    if (!path || !entry) continue
+    const next: Record<string, unknown> = {}
+    if (entry.locked) next['locked'] = true
+    if (entry.lockOverride !== undefined) next['lockOverride'] = entry.lockOverride
+    if (entry.level !== undefined) next['level'] = entry.level
+    if (!stripLocalViewports && entry.viewport) next['viewport'] = { ...entry.viewport }
+    if (!stripLocalViewports && entry.sidebarViewport) next['sidebarViewport'] = { ...entry.sidebarViewport }
+    if (Object.keys(next).length > 0) views[path] = next
+  }
+  return {
+    ...settings,
+    wheel: { ...settings.wheel },
+    floatingToc: { ...settings.floatingToc },
+    styles: compactStyleData(settings.styles),
+    openAs: { ...settings.openAs },
+    views,
   }
 }
 
@@ -171,6 +230,7 @@ export class MindmapSettingTab extends PluginSettingTab {
     const bodyItems: SettingsRow[] = [
       this.toggle('settings.nodeBody', 'settings.nodeBodyDesc', 'nodeBody', () => {
         this.host.reloadMindmaps()
+        this.host.refreshViewUi?.()
         this.syncVisibility()
       }),
       {
@@ -179,14 +239,93 @@ export class MindmapSettingTab extends PluginSettingTab {
         sub: true,
         active: () => s.nodeBody,
         render: row => {
-          row.addDropdown(dropdown => dropdown
-            .addOption('floating', t('settings.bodyFloating'))
-            .addOption('docked', t('settings.bodyDocked'))
-            .setValue(s.bodyDefaultMode)
-            .onChange(async value => {
-              s.bodyDefaultMode = value === 'docked' ? 'docked' : 'floating'
+          this.addSegmented(
+            row,
+            [
+              { value: 'inline', label: t('settings.bodyInline') },
+              { value: 'floating', label: t('settings.bodyFloating') },
+              { value: 'docked', label: t('settings.bodyDocked') },
+            ] as const,
+            () => s.bodyDefaultMode,
+            async value => {
+              s.bodyDefaultMode = value
               await this.host.saveSettings()
-            }))
+            },
+          )
+        },
+      },
+      {
+        name: t('settings.cardSize'),
+        desc: t('settings.cardSizeDesc'),
+        sub: true,
+        active: () => s.nodeBody,
+        render: row => {
+          row.settingEl.addClass('om-card-size-setting')
+          const inline = row.controlEl.createDiv({ cls: 'om-card-size-inline' })
+          const presetBar = inline.createDiv({ cls: 'om-segmented om-segmented-compact om-settings-seg' })
+          const pill = inline.createDiv({ cls: 'om-card-dim-pill' })
+
+          let widthInput!: HTMLInputElement
+          let heightInput!: HTMLInputElement
+          const presetBtns: HTMLButtonElement[] = []
+
+          const syncPresets = (): void => {
+            presetBtns.forEach((btn, idx) => {
+              const p = CARD_SIZE_PRESETS[idx]!
+              btn.toggleClass('is-active', s.cardWidth === p.width && s.cardMaxHeight === p.maxHeight)
+            })
+          }
+
+          const applyDims = (w: number, h: number): void => {
+            s.cardWidth = clampCardDim(w, s.cardWidth, CARD_SIZE_LIMITS.width)
+            s.cardMaxHeight = clampCardDim(h, s.cardMaxHeight, CARD_SIZE_LIMITS.maxHeight)
+            widthInput.value = String(s.cardWidth)
+            heightInput.value = String(s.cardMaxHeight)
+            syncPresets()
+            this.host.refreshViewUi?.()
+            void this.host.saveSettings()
+          }
+
+          for (const preset of CARD_SIZE_PRESETS) {
+            const btn = presetBar.createEl('button', {
+              cls: 'om-seg-btn',
+              text: t(preset.key),
+              attr: { type: 'button' },
+            })
+            btn.addEventListener('click', () => applyDims(preset.width, preset.maxHeight))
+            presetBtns.push(btn)
+          }
+
+          const makeDimInput = (
+            value: number,
+            limits: { min: number; max: number; step: number },
+            title: string,
+            onCommit: (next: number) => void,
+          ): HTMLInputElement => {
+            const input = pill.createEl('input', {
+              cls: 'om-card-dim-input',
+              attr: {
+                type: 'number',
+                min: String(limits.min),
+                max: String(limits.max),
+                step: String(limits.step),
+                placeholder: title,
+              },
+            })
+            input.value = String(value)
+            input.addEventListener('change', () => {
+              const parsed = Number(input.value)
+              if (Number.isFinite(parsed)) onCommit(parsed)
+              else input.value = String(value)
+            })
+            return input
+          }
+
+          widthInput = makeDimInput(s.cardWidth, CARD_SIZE_LIMITS.width, t('settings.cardWidth'), w => applyDims(w, s.cardMaxHeight))
+          pill.createSpan({ cls: 'om-card-dim-sep', text: '×' })
+          heightInput = makeDimInput(s.cardMaxHeight, CARD_SIZE_LIMITS.maxHeight, t('settings.cardMaxHeight'), h => applyDims(s.cardWidth, h))
+          pill.createSpan({ cls: 'om-card-dim-unit', text: 'px' })
+          syncPresets()
         },
       },
     ]
@@ -229,32 +368,39 @@ export class MindmapSettingTab extends PluginSettingTab {
             name: t('settings.mainArea'),
             desc: t('settings.mainAreaDesc'),
             render: row => {
-              row.addDropdown(dropdown => dropdown
-                .addOption('follow', t('settings.follow'))
-                .addOption('fixed', t('settings.fixed'))
-                .addOption('independent', t('settings.independentMaps'))
-                .setValue(s.mapMode)
-                .onChange(async mode => {
-                  if (mode !== 'follow' && mode !== 'fixed' && mode !== 'independent') return
+              this.addSegmented(
+                row,
+                [
+                  { value: 'follow', label: t('settings.followShort') },
+                  { value: 'fixed', label: t('settings.fixedShort') },
+                  { value: 'independent', label: t('settings.independentMapsShort') },
+                ] as const,
+                () => s.mapMode,
+                async mode => {
                   s.mapMode = mode
                   this.host.refreshMapMode?.()
                   await this.host.saveSettings()
-                }))
+                },
+              )
             },
           },
           {
             name: t('settings.lockFile'),
             desc: t('settings.lockFileDesc'),
             render: row => {
-              row.addDropdown(dropdown => dropdown
-                .addOption('follow', t('settings.follow'))
-                .addOption('fixed', t('settings.fixed'))
-                .setValue(s.lockFile ? 'fixed' : 'follow')
-                .onChange(async value => {
+              this.addSegmented(
+                row,
+                [
+                  { value: 'follow', label: t('settings.follow') },
+                  { value: 'fixed', label: t('settings.fixed') },
+                ] as const,
+                () => (s.lockFile ? 'fixed' : 'follow'),
+                async value => {
                   s.lockFile = value === 'fixed'
                   this.host.refreshMapMode?.()
                   await this.host.saveSettings()
-                }))
+                },
+              )
             },
           },
           this.toggle('settings.rememberOpenAs', 'settings.rememberOpenAsDesc', 'rememberOpenAs'),
@@ -273,7 +419,8 @@ export class MindmapSettingTab extends PluginSettingTab {
             desc: t('settings.wheelDesc'),
             render: row => {
               row.settingEl.addClass('om-wheel-setting')
-              const grid = row.controlEl.createDiv({ cls: 'om-wheel-grid' })
+              const presetBar = row.controlEl.createDiv({ cls: 'om-segmented om-segmented-compact om-wheel-presets' })
+              const grid = row.settingEl.createDiv({ cls: 'om-wheel-grid' })
               const slots: Array<{ key: keyof WheelBindings; label: MsgKey }> = [
                 { key: 'plain', label: 'settings.wheelPlain' },
                 { key: 'ctrl', label: 'settings.wheelCtrl' },
@@ -284,16 +431,38 @@ export class MindmapSettingTab extends PluginSettingTab {
                 { value: 'zoom', label: 'settings.wheelZoom' },
                 { value: 'pan-x', label: 'settings.wheelPanX' },
               ]
+              const wheelPresets: Array<{ label: MsgKey; bindings: WheelBindings }> = [
+                { label: 'settings.wheelPresetScroll', bindings: { plain: 'pan-y', ctrl: 'zoom', shift: 'pan-x' } },
+                { label: 'settings.wheelPresetZoom', bindings: { plain: 'zoom', ctrl: 'pan-y', shift: 'pan-x' } },
+              ]
               const selects = new Map<keyof WheelBindings, HTMLSelectElement>()
+              const presetBtns: HTMLButtonElement[] = []
               let resetBtn!: HTMLButtonElement
 
-              const isDefault = (): boolean =>
-                s.wheel.plain === DEFAULT_WHEEL_BINDINGS.plain &&
-                s.wheel.ctrl === DEFAULT_WHEEL_BINDINGS.ctrl &&
-                s.wheel.shift === DEFAULT_WHEEL_BINDINGS.shift
+              const isSameBindings = (a: WheelBindings, b: WheelBindings): boolean =>
+                a.plain === b.plain && a.ctrl === b.ctrl && a.shift === b.shift
 
-              const syncReset = (): void => {
-                resetBtn.hidden = isDefault()
+              const syncState = (): void => {
+                resetBtn.hidden = isSameBindings(s.wheel, DEFAULT_WHEEL_BINDINGS)
+                presetBtns.forEach((btn, idx) => {
+                  btn.toggleClass('is-active', isSameBindings(s.wheel, wheelPresets[idx]!.bindings))
+                })
+              }
+
+              for (const preset of wheelPresets) {
+                const btn = presetBar.createEl('button', {
+                  cls: 'om-seg-btn',
+                  text: t(preset.label),
+                  attr: { type: 'button' },
+                })
+                btn.addEventListener('click', () => {
+                  s.wheel = { ...preset.bindings }
+                  for (const [k, sel] of selects) sel.value = s.wheel[k]
+                  syncState()
+                  this.host.refreshViewUi?.()
+                  void this.host.saveSettings()
+                })
+                presetBtns.push(btn)
               }
 
               for (const slot of slots) {
@@ -301,7 +470,6 @@ export class MindmapSettingTab extends PluginSettingTab {
                 wrap.createSpan({ cls: 'om-wheel-key', text: t(slot.label) })
                 const select = wrap.createEl('select', {
                   cls: 'dropdown om-wheel-select',
-                  attr: { 'aria-label': t(slot.label) },
                 })
                 for (const opt of options) {
                   select.createEl('option', { text: t(opt.label), attr: { value: opt.value } })
@@ -310,7 +478,7 @@ export class MindmapSettingTab extends PluginSettingTab {
                 select.addEventListener('change', () => {
                   const next = normalizeWheelAction(select.value, DEFAULT_WHEEL_BINDINGS[slot.key])
                   s.wheel = { ...s.wheel, [slot.key]: next }
-                  syncReset()
+                  syncState()
                   this.host.refreshViewUi?.()
                   void this.host.saveSettings()
                 })
@@ -325,28 +493,31 @@ export class MindmapSettingTab extends PluginSettingTab {
               resetBtn.addEventListener('click', () => {
                 s.wheel = { ...DEFAULT_WHEEL_BINDINGS }
                 for (const [k, sel] of selects) sel.value = s.wheel[k]
-                syncReset()
+                syncState()
                 this.host.refreshViewUi?.()
                 void this.host.saveSettings()
               })
-              syncReset()
+              syncState()
             },
           },
           {
             name: t('settings.defaultLock'),
             desc: t('settings.defaultLockDesc'),
             render: row => {
-              row.addDropdown(dropdown => dropdown
-                .addOption('off', t('settings.defaultLockOff'))
-                .addOption('mobile', t('settings.defaultLockMobile'))
-                .addOption('always', t('settings.defaultLockAlways'))
-                .setValue(s.defaultLock)
-                .onChange(async value => {
-                  if (value !== 'off' && value !== 'mobile' && value !== 'always') return
+              this.addSegmented(
+                row,
+                [
+                  { value: 'off', label: t('settings.defaultLockOff') },
+                  { value: 'mobile', label: t('settings.defaultLockMobile') },
+                  { value: 'always', label: t('settings.defaultLockAlways') },
+                ] as const,
+                () => s.defaultLock,
+                async value => {
                   s.defaultLock = value
                   this.host.refreshViewUi?.()
                   await this.host.saveSettings()
-                }))
+                },
+              )
             },
           },
           this.toggle('settings.showZoomIndicator', 'settings.showZoomIndicatorDesc', 'showZoomIndicator', () => this.host.refreshViewUi?.()),
@@ -360,9 +531,53 @@ export class MindmapSettingTab extends PluginSettingTab {
                 .onClick(() => this.openHotkeys()))
             },
           },
+          {
+            name: t('settings.clearViewports'),
+            desc: t('settings.clearViewportsDesc'),
+            render: row => {
+              row.addButton(button => button
+                .setButtonText(t('settings.clearViewportsBtn'))
+                .onClick(() => {
+                  this.host.preferences?.clearAllViewports?.()
+                  new Notice(t('notice.viewportsCleared'))
+                }))
+            },
+          },
         ],
       },
     ]
+  }
+
+  private addSegmented<V extends string>(
+    row: Setting,
+    options: ReadonlyArray<{ value: V; label: string }>,
+    current: () => V,
+    onPick: (value: V) => Promise<void> | void,
+  ): void {
+    const seg = row.controlEl.createDiv({ cls: 'om-segmented om-segmented-compact om-settings-seg' })
+    const btns: Array<{ value: V; el: HTMLButtonElement }> = []
+    const sync = (): void => {
+      const active = current()
+      for (const b of btns) {
+        const isActive = b.value === active
+        b.el.toggleClass('is-active', isActive)
+        b.el.setAttribute('aria-pressed', String(isActive))
+      }
+    }
+    for (const opt of options) {
+      const btn = seg.createEl('button', {
+        cls: 'om-seg-btn',
+        text: opt.label,
+        attr: { type: 'button' },
+      })
+      btn.addEventListener('click', () => {
+        if (current() === opt.value) return
+        void onPick(opt.value)
+        sync()
+      })
+      btns.push({ value: opt.value, el: btn })
+    }
+    sync()
   }
 
   override getSettingDefinitions() {
@@ -394,7 +609,7 @@ export class MindmapSettingTab extends PluginSettingTab {
         item.render(row)
         const active = item.active
         if (active) {
-          this.visibilitySyncs.push(() => { row.settingEl.toggleClass('is-dimmed', !active()) })
+          this.visibilitySyncs.push(() => { row.settingEl.hidden = !active() })
         }
       }
     }

@@ -274,6 +274,19 @@ export class FloatingTocWidget extends Component {
 
     this.list = this.panel.createDiv({ cls: 'om-toc-list' })
 
+    const desktopMinimalStyleBtn = this.panel.createEl('button', {
+      cls: 'om-toc-minimal-float-style',
+      attr: { type: 'button', 'aria-label': t('toc.appearance') },
+    })
+    setIcon(desktopMinimalStyleBtn, 'palette')
+    this.registerDomEvent(desktopMinimalStyleBtn, 'pointerdown', e => {
+      if (e.pointerType !== 'touch') e.preventDefault()
+    })
+    this.registerDomEvent(desktopMinimalStyleBtn, 'click', e => {
+      e.stopPropagation()
+      this.toggleStylePopover()
+    })
+
     const initial = hooks.settings()
     this.lastMaxDepth = initial.maxDepth
     this.lastShowBadge = initial.showHeadingBadge

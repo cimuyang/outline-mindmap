@@ -10,9 +10,19 @@ import { descendantCount, sideOf, type NodeSide } from '../layout'
 import type { Box, LayoutResult } from '../layout/types'
 import { renderInlineInto } from './renderInline'
 
+export interface InlineCardSlot {
+  node: MindNode
+  bodyEl: HTMLElement
+  headerActionsEl: HTMLElement
+  box: Box
+}
+
 interface Slot {
   el: HTMLElement
+  headerEl: HTMLElement
   textEl: HTMLElement
+  cardActionsEl: HTMLElement
+  cardBodyEl: HTMLElement
   bodyEl: HTMLButtonElement
   toggleEl: HTMLElement
   text: string | null
@@ -30,6 +40,7 @@ interface Slot {
   dropInto: boolean
   docRoot: boolean
   hasBody: boolean
+  isInlineCard: boolean
   headingAttr: string
   level: number
 }
@@ -40,12 +51,17 @@ export class NodeRenderer {
 
   private readonly active = new Map<string, Slot>()
   private readonly pool: Slot[] = []
+  private readonly cardSlots = new Map<string, InlineCardSlot>()
   private dragging: ReadonlySet<string> = new Set()
   private bodyIds: ReadonlySet<string> = new Set()
   private dropInto: string | null = null
   private incoming: DocumentFragment | null = null
 
   constructor(private readonly layer: HTMLElement) {}
+
+  getVisibleInlineCardSlots(): ReadonlyMap<string, InlineCardSlot> {
+    return this.cardSlots
+  }
 
   render(
     nodes: MindNode[],
@@ -54,9 +70,11 @@ export class NodeRenderer {
     rootSide: NodeSide = 'right',
     counts?: ReadonlyMap<string, number>,
     deferMathFinish = false,
+    inlineCardIds?: ReadonlySet<string>,
   ): boolean {
     const keep = new Set<string>()
     let needsMathFinish = false
+    this.cardSlots.clear()
 
     for (const node of nodes) {
       const box = boxes.get(node.id)
@@ -64,8 +82,17 @@ export class NodeRenderer {
       keep.add(node.id)
       const slot = this.active.get(node.id) ?? this.acquire(node.id)
       const parentBox = node.parent ? boxes.get(node.parent.id) : undefined
-      if (this.update(slot, node, box, selected.has(node.id), sideOf(box, parentBox, rootSide), counts)) {
+      const isCard = Boolean(inlineCardIds?.has(node.id))
+      if (this.update(slot, node, box, selected.has(node.id), sideOf(box, parentBox, rootSide), isCard, counts)) {
         needsMathFinish = true
+      }
+      if (isCard) {
+        this.cardSlots.set(node.id, {
+          node,
+          bodyEl: slot.cardBodyEl,
+          headerActionsEl: slot.cardActionsEl,
+          box,
+        })
       }
     }
 
@@ -115,6 +142,7 @@ export class NodeRenderer {
       const hasBody = ids.has(id)
       if (slot.hasBody !== hasBody) {
         slot.el.toggleClass('has-body', hasBody)
+        slot.bodyEl.setAttribute('aria-label', t(hasBody ? 'node.showBody' : 'node.addBody'))
         slot.hasBody = hasBody
       }
     }
@@ -124,6 +152,7 @@ export class NodeRenderer {
     for (const slot of this.active.values()) slot.el.remove()
     for (const slot of this.pool) slot.el.remove()
     this.active.clear()
+    this.cardSlots.clear()
     this.pool.length = 0
     this.incoming = null
     this.dragging = new Set()
@@ -141,6 +170,13 @@ export class NodeRenderer {
 
   private release(slot: Slot): void {
     slot.el.addClass('is-hidden')
+    if (slot.isInlineCard) {
+      slot.el.removeClass('is-inline-card')
+      slot.cardActionsEl.addClass('is-hidden')
+      slot.cardBodyEl.addClass('is-hidden')
+      slot.cardBodyEl.empty()
+      slot.isInlineCard = false
+    }
     delete slot.el.dataset['nodeId']
     if (this.pool.length < 320) this.pool.push(slot)
     else slot.el.remove()
@@ -148,11 +184,14 @@ export class NodeRenderer {
 
   private create(): Slot {
     const el = createDiv({ cls: 'om-node' })
-    const textEl = el.createDiv({ cls: 'om-node-text' })
+    const headerEl = el.createDiv({ cls: 'om-node-header' })
+    const textEl = headerEl.createDiv({ cls: 'om-node-text' })
+    const cardActionsEl = headerEl.createDiv({ cls: 'om-inline-card-actions is-hidden' })
+    const cardBodyEl = el.createDiv({ cls: 'om-inline-card-body is-hidden' })
     const bodyEl = el.createEl('button', { cls: 'om-body-btn' })
     bodyEl.type = 'button'
-    bodyEl.setAttribute('aria-label', t('node.showBody'))
-    const toggleEl = el.createDiv({ cls: 'om-toggle' })
+    bodyEl.setAttribute('aria-label', t('node.addBody'))
+    const toggleEl = el.createDiv({ cls: 'om-toggle is-hidden' })
     toggleEl.setAttribute('role', 'button')
     toggleEl.setAttribute('aria-label', t('node.toggleBranch'))
     toggleEl.setAttribute('aria-expanded', 'true')
@@ -160,7 +199,10 @@ export class NodeRenderer {
     this.incoming.appendChild(el)
     return {
       el,
+      headerEl,
       textEl,
+      cardActionsEl,
+      cardBodyEl,
       bodyEl,
       toggleEl,
       text: null,
@@ -169,7 +211,7 @@ export class NodeRenderer {
       transform: '',
       w: -1,
       h: -1,
-      hasToggle: true,
+      hasToggle: false,
       collapsed: false,
       collapsedCount: 0,
       left: false,
@@ -178,6 +220,7 @@ export class NodeRenderer {
       dropInto: false,
       docRoot: false,
       hasBody: false,
+      isInlineCard: false,
       headingAttr: '',
       level: 0,
     }
@@ -207,6 +250,7 @@ export class NodeRenderer {
     box: Box,
     selected: boolean,
     side: NodeSide,
+    isInlineCard: boolean,
     counts?: ReadonlyMap<string, number>,
   ): boolean {
     let renderedMath = false
@@ -231,6 +275,14 @@ export class NodeRenderer {
       slot.h = box.h
     }
 
+    if (slot.isInlineCard !== isInlineCard) {
+      slot.el.toggleClass('is-inline-card', isInlineCard)
+      slot.cardActionsEl.toggleClass('is-hidden', !isInlineCard)
+      slot.cardBodyEl.toggleClass('is-hidden', !isInlineCard)
+      if (!isInlineCard) slot.cardBodyEl.empty()
+      slot.isInlineCard = isInlineCard
+    }
+
     const docRoot = node.depth === 0
     if (slot.docRoot !== docRoot) {
       slot.el.toggleClass('is-doc-root', docRoot)
@@ -240,6 +292,7 @@ export class NodeRenderer {
     const hasToggle = node.children.length > 0
     if (slot.hasToggle !== hasToggle) {
       slot.toggleEl.toggleClass('is-hidden', !hasToggle)
+      slot.el.toggleClass('has-toggle', hasToggle)
       slot.hasToggle = hasToggle
     }
     if (hasToggle && slot.collapsed !== node.collapsed) {
@@ -281,6 +334,7 @@ export class NodeRenderer {
     const hasBody = this.bodyIds.has(node.id)
     if (slot.hasBody !== hasBody) {
       slot.el.toggleClass('has-body', hasBody)
+      slot.bodyEl.setAttribute('aria-label', t(hasBody ? 'node.showBody' : 'node.addBody'))
       slot.hasBody = hasBody
     }
 

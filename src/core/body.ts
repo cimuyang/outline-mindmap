@@ -59,4 +59,51 @@ export function bodyIndicators(tree: MindTree): Set<string> {
   return ids
 }
 
+/**
+ * Source range owned by an inline card (excludes visible child list items so
+ * inline cards never duplicate child nodes or overwrite them on edit).
+ */
+export function inlineBodyRange(tree: MindTree, node: MindNode): BodyRange {
+  const start = node.titleLine + 1
+  if (node.kind === 'list') {
+    const end = node.children.length > 0 ? node.bodyEnd : listBlockEnd(tree.lines, node.titleLine)
+    return {
+      start,
+      end: Math.max(start, end),
+      indent: listContentColumn(tree.lines[node.titleLine] ?? ''),
+    }
+  }
+  const hasListChild = node.children.some(c => c.kind === 'list')
+  if (hasListChild) {
+    return { start, end: Math.max(start, node.bodyEnd), indent: 0 }
+  }
+  return bodyRange(tree, node)
+}
+
+export function inlineBodyIndicators(tree: MindTree): Set<string> {
+  const ids = new Set<string>()
+  const nonblank = new Array<number>(tree.lines.length + 1).fill(0)
+  for (let i = 0; i < tree.lines.length; i++) nonblank[i + 1] = nonblank[i]! + (tree.lines[i]!.trim() ? 1 : 0)
+  let nextHeading = tree.lines.length
+  const sorted = [...tree.byId.values()].sort((a, b) => b.titleLine - a.titleLine)
+  for (const node of sorted) {
+    const start = node.titleLine + 1
+    let end: number
+    if (node.kind === 'list') {
+      end = node.children.length > 0 ? node.bodyEnd : node.blockEnd
+    } else if (node.children.some(c => c.kind === 'list')) {
+      end = node.bodyEnd
+    } else {
+      end = nextHeading
+    }
+    if (end > start && nonblank[end]! > nonblank[start]!) ids.add(node.id)
+    if (node.kind === 'heading') nextHeading = node.titleLine
+  }
+  return ids
+}
+
+export function readInlineBody(tree: MindTree, node: MindNode): string {
+  return readBody(tree.lines, inlineBodyRange(tree, node))
+}
+
 export { indentColumns, listPrefix }

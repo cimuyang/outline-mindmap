@@ -28,6 +28,8 @@ const BORDER = 1
 export const MAX_TEXT_WIDTH = 320
 /** 开启正文卡片且节点存在正文时，右侧为 .om-body-btn 预留的额外宽度（padding-right: 28px vs 基础 12px）。 */
 export const BODY_ICON_EXTRA_W = 16
+/** 当存在同侧折叠按钮时，为正文图标与折叠钮之间额外预留的间隙。 */
+export const BODY_TOGGLE_CLEARANCE_W = 8
 /** 空节点也要能点得到。 */
 const MIN_TEXT_WIDTH = 16
 
@@ -452,13 +454,25 @@ const CACHE_LIMIT = 8000
  * 各端（尤其 Android/iOS 字体栅格化）舍入不一定一致，差半像素就可能多折出一行。
  */
 export function measureNode(text: string, font: FontSpec, literal = false, bold = false): Size {
+  return measureTitleForWidth(text, font, MAX_TEXT_WIDTH, literal, bold)
+}
+
+/** Measures heading/node title wrapped within an explicit max text width (used by inline cards). */
+export function measureTitleForWidth(
+  text: string,
+  font: FontSpec,
+  maxWidth: number,
+  literal = false,
+  bold = false,
+): Size {
+  const safeMax = Math.max(MIN_TEXT_WIDTH, Math.round(maxWidth))
   // 换行符做分隔符：字体名和节点文本都不可能含换行，不会出现两个不同键撞成同一串
-  const key = `${literal}:${bold}:${font.key}\n${text}`
+  const key = `${literal}:${bold}:${safeMax}:${font.key}\n${text}`
   const hit = cache.get(key)
   if (hit) return hit
 
   const tokens = tokenize(text, font, literal, bold)
-  const { width, height } = wrap(tokens, MAX_TEXT_WIDTH, font.size, font.lineHeight)
+  const { width, height } = wrap(tokens, safeMax, font.size, font.lineHeight)
   const size: Size = {
     w: Math.max(MIN_TEXT_WIDTH, Math.ceil(width) + 2) + PADDING_X * 2 + BORDER * 2,
     h: height + PADDING_Y * 2 + BORDER * 2,

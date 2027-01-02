@@ -17,7 +17,7 @@ export interface BodySession {
   writing: boolean
 }
 
-interface StoredDraft {
+export interface BodyDraft {
   text: string
   title: string
   source: string
@@ -39,6 +39,7 @@ export interface BodyWorkspaceHooks {
   parseOptions: () => ParseOptions
   onRefresh: (text: string) => void
   onAfterClose: () => void
+  onBeforeOpen?: () => void
   onSurfaceChange?: () => void
   onSelect: (id: string) => void
   onRevealNode?: (id: string) => void
@@ -46,7 +47,7 @@ export interface BodyWorkspaceHooks {
   getBottomInset?: (() => number) | undefined
 }
 
-function nodeAnchorPath(node: MindNode): string {
+export function nodeAnchorPath(node: MindNode): string {
   const parts: string[] = []
   let cur: MindNode | null = node
   while (cur && cur.depth > 0) {
@@ -57,14 +58,14 @@ function nodeAnchorPath(node: MindNode): string {
   return parts.reverse().join('/')
 }
 
-function readDraftMap(app: App, filePath: string): Record<string, StoredDraft> {
+export function readDraftMap(app: App, filePath: string): Record<string, BodyDraft> {
   const raw = readLocalState(app, DRAFT_PREFIX + filePath)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const now = Date.now()
-  const out: Record<string, StoredDraft> = {}
+  const out: Record<string, BodyDraft> = {}
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (!v || typeof v !== 'object') continue
-    const d = v as Partial<StoredDraft>
+    const d = v as Partial<BodyDraft>
     if (typeof d.text !== 'string' || typeof d.title !== 'string') continue
     const updatedAt = typeof d.updatedAt === 'number' ? d.updatedAt : now
     if (now - updatedAt > DRAFT_TTL_MS) continue
@@ -73,7 +74,7 @@ function readDraftMap(app: App, filePath: string): Record<string, StoredDraft> {
   return out
 }
 
-function writeDraft(app: App, filePath: string, anchor: string, draft: StoredDraft | null): void {
+export function writeBodyDraft(app: App, filePath: string, anchor: string, draft: BodyDraft | null): void {
   const map = readDraftMap(app, filePath)
   if (draft === null) delete map[anchor]
   else map[anchor] = draft
@@ -113,6 +114,29 @@ export class BodyWorkspace {
   setWritable(writable: boolean): void {
     this.activeCard?.setWritable(writable)
     for (const card of this.retained.keys()) card.setWritable(writable)
+  }
+
+  clampFloatingCards(): void {
+    const hostW = this.hooks.hostEl.clientWidth
+    const hostH = this.hooks.hostEl.clientHeight
+    if (!hostW || !hostH) return
+    const clampOne = (card: BodyCard): void => {
+      if (card.pinned) return
+      const curLeft = parseFloat(card.el.style.getPropertyValue('--om-card-left'))
+      const curTop = parseFloat(card.el.style.getPropertyValue('--om-card-top'))
+      const maxLeft = Math.max(0, hostW - (card.el.offsetWidth || 280))
+      const maxTop = Math.max(0, hostH - 44)
+      if (Number.isFinite(curLeft)) {
+        const nextLeft = Math.max(0, Math.min(maxLeft, curLeft))
+        if (nextLeft !== curLeft) card.el.setCssProps({ '--om-card-left': `${nextLeft}px` })
+      }
+      if (Number.isFinite(curTop)) {
+        const nextTop = Math.max(0, Math.min(maxTop, curTop))
+        if (nextTop !== curTop) card.el.setCssProps({ '--om-card-top': `${nextTop}px` })
+      }
+    }
+    if (this.activeCard) clampOne(this.activeCard)
+    for (const card of this.retained.keys()) clampOne(card)
   }
 
   async flushAll(): Promise<void> {
@@ -219,6 +243,7 @@ export class BodyWorkspace {
     const isNarrow = Platform.isMobile || (this.hooks.hostEl.clientWidth > 0 && this.hooks.hostEl.clientWidth <= 650)
     const wasPinned = isNarrow ? true : (this.activeCard ? this.activeCard.pinned : this.hooks.defaultDocked())
 
+    this.hooks.onBeforeOpen?.()
     if (this.activeCard && !await this.activeCard.flush()) return
     if (this.hooks.file() !== file || !this.hooks.tree() || request !== this.openGeneration) return
     if (!focus && this.hooks.isFocused && !this.hooks.isFocused(nodeId)) return
@@ -251,11 +276,11 @@ export class BodyWorkspace {
 
     const source = readBody(session.base, range)
     const drafts = readDraftMap(this.hooks.app, file.path)
-    let recovered: StoredDraft | undefined = drafts[anchor]
+    let recovered: BodyDraft | undefined = drafts[anchor]
     if (!recovered) {
       const legacy = readLocalState(this.hooks.app, `outline-mindmap:body-draft:${file.path}:${node.titleLine}`)
-      if (legacy && typeof legacy === 'object' && 'text' in legacy && typeof (legacy as StoredDraft).text === 'string') {
-        recovered = legacy as StoredDraft
+      if (legacy && typeof legacy === 'object' && 'text' in legacy && typeof (legacy as BodyDraft).text === 'string') {
+        recovered = legacy as BodyDraft
       }
     }
     const draft = restore && recovered && recovered.title === node.text ? recovered.text : undefined
@@ -270,7 +295,7 @@ export class BodyWorkspace {
       this.hooks.canEdit(),
       {
         draft: value => {
-          writeDraft(this.hooks.app, file.path, session.anchor, value === null ? null : {
+          writeBodyDraft(this.hooks.app, file.path, session.anchor, value === null ? null : {
             text: value,
             title: session.title,
             source: readBody(session.base, session.range),
@@ -369,9 +394,10 @@ export class BodyWorkspace {
         : leftX >= 12
           ? leftX
           : Math.max(12, Math.min(rightX, host.width - cardW - 12))
+      const maxTop = Math.max(56, host.height - Math.min(300, Math.max(180, Math.round(host.height * 0.55))))
       card.el.setCssProps({
         '--om-card-left': `${Math.max(12, targetLeft)}px`,
-        '--om-card-top': `${Math.max(56, Math.min(rect.top - host.top, host.height - 300))}px`,
+        '--om-card-top': `${Math.max(56, Math.min(rect.top - host.top, maxTop))}px`,
       })
     }
   }

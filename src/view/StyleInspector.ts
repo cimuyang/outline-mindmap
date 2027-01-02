@@ -17,11 +17,22 @@ export type ExportFormat = 'png' | 'svg' | 'pdf'
 export type ExportBackground = 'map' | 'white' | 'transparent'
 export type ExportPage = 'fit' | 'landscape' | 'portrait'
 
+export interface ExportPrefs {
+  format: ExportFormat
+  background: ExportBackground
+  page: ExportPage
+  scale: number
+  padding: number
+  expandAll: boolean
+}
+
 export interface StyleInspectorOptions {
   host: HTMLElement
   store: StyleStore
   path: string | null
   title: string | null
+  exportPrefs?: Partial<ExportPrefs> | undefined
+  onExportPrefsChange?: ((prefs: ExportPrefs) => void) | undefined
   exportImage?: ((
     format: ExportFormat,
     background: ExportBackground,
@@ -156,6 +167,7 @@ export class StyleInspector extends Component {
   private readonly controlsHost: HTMLElement
   private readonly undoBtn: HTMLButtonElement
   private inheritBtn: HTMLButtonElement | null = null
+  private globalOverrideHint: HTMLElement | null = null
   private colorToggle?: { setValue(v: boolean): void }
   private exportBuilt = false
   private refreshExportUi?: () => void
@@ -282,6 +294,11 @@ export class StyleInspector extends Component {
         this.syncScopeActions()
       }
       this.inheritBtn = inherit
+      this.globalOverrideHint = this.appearancePanel.createDiv({
+        cls: 'om-scope-hint',
+        text: t('style.globalOverrideHint'),
+      })
+      this.globalOverrideHint.hidden = true
     } else {
       scopeRow.createSpan({ cls: 'om-scope-label', text: t('style.scopeGlobal') })
     }
@@ -317,9 +334,13 @@ export class StyleInspector extends Component {
   }
 
   private syncScopeActions(): void {
-    if (!this.inheritBtn) return
     const hasOverride = this.opts.path !== null && this.opts.store.hasOverride(this.opts.path)
-    this.inheritBtn.hidden = this.scope !== 'note' || !hasOverride
+    if (this.inheritBtn) {
+      this.inheritBtn.hidden = this.scope !== 'note' || !hasOverride
+    }
+    if (this.globalOverrideHint) {
+      this.globalOverrideHint.hidden = this.scope !== 'global' || !hasOverride
+    }
   }
 
   private markDirty(): void {
@@ -642,7 +663,6 @@ export class StyleInspector extends Component {
       let inputEl: HTMLInputElement | null = null
       row.addColorPicker(picker => {
         inputEl = row.controlEl.querySelector('input[type=color]')
-        inputEl?.setAttribute('aria-label', labelText)
         inputEl?.toggleClass('om-color-inherited', !initial)
         if (initial) {
           picker.setValue(initial)
@@ -723,7 +743,6 @@ export class StyleInspector extends Component {
         const row = new Setting(details).setName('H' + (i + 1))
         row.addSlider(slider => {
           slider.setLimits(75, 200, 5)
-          slider.sliderEl.setAttribute('aria-label', 'H' + (i + 1))
           const value = row.controlEl.createEl('output', { cls: 'om-size-value' })
           refresh.push(base => {
             const percent = Math.round((this.draft.headingSizes[i] ?? 100) / 5) * 5
@@ -758,12 +777,17 @@ export class StyleInspector extends Component {
     const exportImage = this.opts.exportImage
     if (!exportImage) return
 
-    let format: ExportFormat = 'png'
-    let background: ExportBackground = 'map'
-    let page: ExportPage = 'fit'
-    let scale = 2
-    let padding = 24
-    let expandAll = false
+    const saved = this.opts.exportPrefs
+    let format: ExportFormat = saved?.format ?? 'png'
+    let background: ExportBackground = saved?.background ?? 'map'
+    let page: ExportPage = saved?.page ?? 'fit'
+    let scale = saved?.scale ?? 2
+    let padding = saved?.padding ?? 24
+    let expandAll = saved?.expandAll ?? false
+
+    const emitPrefs = (): void => {
+      this.opts.onExportPrefsChange?.({ format, background, page, scale, padding, expandAll })
+    }
 
     const formatSeg = host.createDiv({ cls: 'om-segmented' })
     const formatBtns: HTMLButtonElement[] = []
@@ -796,6 +820,7 @@ export class StyleInspector extends Component {
       btn.onclick = () => {
         format = fmt
         formatBtns.forEach((b, i) => b.toggleClass('is-active', (['png', 'svg', 'pdf'] as const)[i] === format))
+        emitPrefs()
         syncUi()
       }
       formatBtns.push(btn)
@@ -806,35 +831,44 @@ export class StyleInspector extends Component {
     new Setting(host).setName(t('style.range')).addDropdown(dropdown => dropdown
       .addOption('visible', t('style.currentBranches'))
       .addOption('all', t('style.expandAll'))
-      .onChange(value => { expandAll = value === 'all'; syncUi() }))
+      .setValue(expandAll ? 'all' : 'visible')
+      .onChange(value => { expandAll = value === 'all'; emitPrefs(); syncUi() }))
 
     new Setting(host).setName(t('style.background')).addDropdown(dropdown => dropdown
       .addOption('map', t('style.mapBackground'))
       .addOption('white', t('style.white'))
       .addOption('transparent', t('style.transparent'))
+      .setValue(background)
       .onChange(value => {
-        if (value === 'map' || value === 'white' || value === 'transparent') background = value
+        if (value === 'map' || value === 'white' || value === 'transparent') {
+          background = value
+          emitPrefs()
+        }
       }))
 
     qualitySetting = new Setting(host).setName(t('style.quality')).addDropdown(dropdown => dropdown
       .addOption('1', t('style.standard'))
       .addOption('2', t('style.high'))
-      .setValue('2')
-      .onChange(value => { scale = Number(value); syncUi() }))
+      .setValue(String(scale))
+      .onChange(value => { scale = Number(value); emitPrefs(); syncUi() }))
 
     new Setting(host).setName(t('style.padding')).addDropdown(dropdown => dropdown
       .addOption('12', t('style.compact'))
       .addOption('24', t('style.standard'))
       .addOption('48', t('style.spacious'))
-      .setValue('24')
-      .onChange(value => { padding = Number(value); syncUi() }))
+      .setValue(String(padding))
+      .onChange(value => { padding = Number(value); emitPrefs(); syncUi() }))
 
     pageSetting = new Setting(host).setName(t('style.pdfPage')).addDropdown(dropdown => dropdown
       .addOption('fit', t('style.fitPage'))
       .addOption('landscape', t('style.landscape'))
       .addOption('portrait', t('style.portrait'))
+      .setValue(page)
       .onChange(value => {
-        if (value === 'fit' || value === 'landscape' || value === 'portrait') page = value
+        if (value === 'fit' || value === 'landscape' || value === 'portrait') {
+          page = value
+          emitPrefs()
+        }
       }))
 
     const footer = host.createDiv({ cls: 'om-export-footer' })

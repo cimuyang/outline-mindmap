@@ -21,6 +21,11 @@ interface CanvasHooks {
   wheelBindings?(): WheelBindings
 }
 
+export interface FitOptions {
+  minReadableScale?: number
+  anchor?: 'center' | 'top-left' | 'top-right'
+}
+
 export interface CanvasInsets {
   top?: number
   bottom?: number
@@ -181,7 +186,19 @@ export class Canvas {
     }
   }
 
-  fit(bounds: Box, animate = false, insets?: CanvasInsets): boolean {
+  resetHiddenCenter(): void {
+    this.hiddenCenter = undefined
+  }
+
+  getSize(): { width: number; height: number } {
+    return { width: this.width, height: this.height }
+  }
+
+  hasUsableSize(): boolean {
+    return this.width >= 60 && this.height >= 60
+  }
+
+  fit(bounds: Box, animate = false, insets?: CanvasInsets, options?: FitOptions): boolean {
     if (bounds.w <= 0 || bounds.h <= 0 || this.width <= 0 || this.height <= 0) return false
     this.stopInertia()
     const padTop = FIT_PADDING + Math.max(0, insets?.top ?? 0)
@@ -190,17 +207,47 @@ export class Canvas {
     const padRight = FIT_PADDING + Math.max(0, insets?.right ?? 0)
     const availW = Math.max(80, this.width - padLeft - padRight)
     const availH = Math.max(80, this.height - padTop - padBottom)
-    const s = clamp(
+    const rawFit = clamp(
       Math.min(availW / bounds.w, availH / bounds.h, MAX_FIT_SCALE),
       MIN_SCALE,
       MAX_SCALE,
     )
+    const useReadable = options?.minReadableScale !== undefined && rawFit < options.minReadableScale
+    const s = useReadable
+      ? clamp(Math.min(MAX_FIT_SCALE, options.minReadableScale!), MIN_SCALE, MAX_SCALE)
+      : rawFit
     this.scale = s
-    this.tx = padLeft + centerTranslate(bounds.x * s, bounds.w * s, availW)
-    this.ty = padTop + centerTranslate(bounds.y * s, bounds.h * s, availH)
+    if (useReadable && bounds.w * s > availW) {
+      this.tx = options.anchor === 'top-right'
+        ? padLeft + availW - (bounds.x + bounds.w) * s
+        : padLeft - bounds.x * s
+    } else {
+      this.tx = padLeft + centerTranslate(bounds.x * s, bounds.w * s, availW)
+    }
+    if (useReadable && bounds.h * s > availH) {
+      this.ty = padTop - bounds.y * s
+    } else {
+      this.ty = padTop + centerTranslate(bounds.y * s, bounds.h * s, availH)
+    }
     this.applyNow(animate)
     this.hooks.onScaleChange?.(this.scale)
     return true
+  }
+
+  isFittedTo(bounds: Box, insets?: CanvasInsets): boolean {
+    if (bounds.w <= 0 || bounds.h <= 0 || this.width <= 0 || this.height <= 0) return false
+    const padTop = FIT_PADDING + Math.max(0, insets?.top ?? 0)
+    const padBottom = FIT_PADDING + Math.max(0, insets?.bottom ?? 0)
+    const padLeft = FIT_PADDING + Math.max(0, insets?.left ?? 0)
+    const padRight = FIT_PADDING + Math.max(0, insets?.right ?? 0)
+    const availW = Math.max(80, this.width - padLeft - padRight)
+    const availH = Math.max(80, this.height - padTop - padBottom)
+    const targetScale = clamp(Math.min(availW / bounds.w, availH / bounds.h, MAX_FIT_SCALE), MIN_SCALE, MAX_SCALE)
+    const targetTx = padLeft + centerTranslate(bounds.x * targetScale, bounds.w * targetScale, availW)
+    const targetTy = padTop + centerTranslate(bounds.y * targetScale, bounds.h * targetScale, availH)
+    return Math.abs(this.scale - targetScale) < 0.02 &&
+      Math.abs(this.tx - targetTx) < 8 &&
+      Math.abs(this.ty - targetTy) < 8
   }
 
   centerOn(box: Box, animate = false, minScale = MIN_SCALE): boolean {
@@ -243,21 +290,69 @@ export class Canvas {
 
   /**
    * Smoothly pans `box` to the visual sweet spot while strictly preserving current zoom scale.
-   * Skips panning completely when `box` is already within the central deadzone to prevent jitter.
+   * When `bounds` is provided, soft-clamps to tree bounds so overflow views never leave empty deserts.
    */
-  panToComfort(box: Box, xRatio = 0.5, yRatio = 0.5, deadzone = 0.24): boolean {
+  panToComfort(
+    box: Box,
+    xRatio = 0.5,
+    yRatio = 0.5,
+    deadzone = 0.24,
+    bounds?: Box,
+    insets?: CanvasInsets,
+  ): boolean {
     if (this.width <= 0 || this.height <= 0) return false
     this.stopInertia()
     const cx = (box.x + box.w / 2) * this.scale + this.tx
     const cy = (box.y + box.h / 2) * this.scale + this.ty
+    if (!bounds) {
+      if (
+        Math.abs(cx / this.width - xRatio) <= deadzone &&
+        Math.abs(cy / this.height - yRatio) <= deadzone
+      ) {
+        return false
+      }
+      this.tx = this.width * xRatio - (box.x + box.w / 2) * this.scale
+      this.ty = this.height * yRatio - (box.y + box.h / 2) * this.scale
+      this.applyNow(true)
+      return true
+    }
+
+    const padL = 24 + Math.max(0, insets?.left ?? 0)
+    const padR = 24 + Math.max(0, insets?.right ?? 0)
+    const padT = 48 + Math.max(0, insets?.top ?? 0)
+    const padB = 24 + Math.max(0, insets?.bottom ?? 0)
+    const bx1 = box.x * this.scale + this.tx
+    const bx2 = (box.x + box.w) * this.scale + this.tx
+    const by1 = box.y * this.scale + this.ty
+    const by2 = (box.y + box.h) * this.scale + this.ty
+    const fullyInside = bx1 >= padL && bx2 <= this.width - padR && by1 >= padT && by2 <= this.height - padB
     if (
+      fullyInside &&
       Math.abs(cx / this.width - xRatio) <= deadzone &&
       Math.abs(cy / this.height - yRatio) <= deadzone
     ) {
       return false
     }
-    this.tx = this.width * xRatio - (box.x + box.w / 2) * this.scale
-    this.ty = this.height * yRatio - (box.y + box.h / 2) * this.scale
+
+    let tx = this.width * xRatio - (box.x + box.w / 2) * this.scale
+    let ty = this.height * yRatio - (box.y + box.h / 2) * this.scale
+    const availW = Math.max(40, this.width - padL - padR)
+    const availH = Math.max(40, this.height - padT - padB)
+    const bw = bounds.w * this.scale
+    const bh = bounds.h * this.scale
+    if (bw > availW) {
+      tx = clamp(tx, padL + availW - (bounds.x + bounds.w) * this.scale, padL - bounds.x * this.scale)
+    } else {
+      tx = padL + centerTranslate(bounds.x * this.scale, bw, availW)
+    }
+    if (bh > availH) {
+      ty = clamp(ty, padT + availH - (bounds.y + bounds.h) * this.scale, padT - bounds.y * this.scale)
+    } else {
+      ty = padT + centerTranslate(bounds.y * this.scale, bh, availH)
+    }
+    if (Math.abs(tx - this.tx) < 2 && Math.abs(ty - this.ty) < 2) return false
+    this.tx = tx
+    this.ty = ty
     this.applyNow(true)
     return true
   }
@@ -308,9 +403,15 @@ export class Canvas {
     this.scale = state.scale
     this.tx = this.width / 2 - state.x * this.scale
     this.ty = this.height / 2 - state.y * this.scale
-    const visible = nodes.some(box => box.x * this.scale + this.tx < this.width &&
-      (box.x + box.w) * this.scale + this.tx > 0 && box.y * this.scale + this.ty < this.height &&
-      (box.y + box.h) * this.scale + this.ty > 0)
+    const visible = nodes.some(box => {
+      const overlapX = Math.min((box.x + box.w) * this.scale + this.tx, this.width) -
+        Math.max(box.x * this.scale + this.tx, 0)
+      const overlapY = Math.min((box.y + box.h) * this.scale + this.ty, this.height) -
+        Math.max(box.y * this.scale + this.ty, 0)
+      const minX = Math.min(20, box.w * this.scale * 0.4, this.width * 0.25)
+      const minY = Math.min(16, box.h * this.scale * 0.5, this.height * 0.25)
+      return overlapX >= minX && overlapY >= minY
+    })
     if (!visible) {
       const nearest = nodes.reduce((best, box) =>
         distanceTo(box, state) < distanceTo(best, state) ? box : best)
@@ -473,7 +574,12 @@ export class Canvas {
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 && e.button !== 1) return
     const target = e.target as HTMLElement
-    if (target.closest('.om-editor, .om-body-btn')) return
+    if (target.closest('.om-editor, .om-body-btn, .om-inline-card-input, .om-inline-card-action')) return
+    if (e.pointerType !== 'touch') {
+      const cardBody = target.closest('.om-inline-card-body')
+      if (cardBody && cardBody.closest('.om-node')?.classList.contains('is-selected')) return
+      if (target.closest('a, input') && cardBody) return
+    }
     this.stopInertia()
     if (e.pointerType === 'touch') {
       if (this.touches.size === 0) {
@@ -620,7 +726,7 @@ export class Canvas {
 
   private readonly onTouchStart = (e: TouchEvent): void => {
     const target = e.target as HTMLElement | null
-    if (target?.closest?.('.om-editor, .om-body-btn, .om-body-card, .om-inspector, .om-touch-bar, .om-toolbar')) {
+    if (target?.closest?.('.om-editor, .om-body-btn, .om-body-card, .om-inspector, .om-touch-bar, .om-toolbar, .om-inline-card-input, .om-inline-card-action')) {
       this.blockDrawerSwipe = false
       return
     }
@@ -654,9 +760,19 @@ export class Canvas {
   }
 
   private readonly onWheel = (e: WheelEvent): void => {
+    const { dx, dy } = normalizeWheelDelta(e, this.height)
+    if (!(e.ctrlKey || e.metaKey)) {
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('.om-inline-card-input')) return
+      const scrollEl = target?.closest?.('.om-inline-card-scroll') as HTMLElement | null
+      const cardNode = scrollEl?.closest?.('.om-node')
+      if (scrollEl && cardNode?.classList?.contains?.('is-selected')) {
+        const maxScroll = (scrollEl.scrollHeight || 0) - (scrollEl.clientHeight || 0)
+        if (maxScroll > 1) return
+      }
+    }
     e.preventDefault()
     this.stopInertia()
-    const { dx, dy } = normalizeWheelDelta(e, this.height)
     const bindings = this.hooks.wheelBindings?.() ?? DEFAULT_WHEEL_BINDINGS
     const action = e.ctrlKey || e.metaKey
       ? bindings.ctrl

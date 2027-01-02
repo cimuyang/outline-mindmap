@@ -16,6 +16,11 @@ export interface ContextMenuHooks {
   locked: () => boolean
   hasVisibleNote: () => boolean
   nodeBodyEnabled: () => boolean
+  bodyDefaultInline?: () => boolean
+  allBodiesExpanded?: () => boolean
+  isInlineExpanded?: (id: string) => boolean
+  onToggleAllBodies?: () => void
+  onToggleInlineBody?: (node: MindNode) => void
   listNodesEnabled: () => boolean
   orderedListNodesEnabled: () => boolean
   headingLevel: () => number
@@ -141,6 +146,13 @@ export function showCanvasMenuAt(
     })
 
     menu.addSeparator()
+    if (hooks.nodeBodyEnabled() && hooks.onToggleAllBodies) {
+      const expanded = hooks.allBodiesExpanded?.() ?? false
+      menu.addItem(item => item
+        .setTitle(t(expanded ? 'menu.collapseAllBodies' : 'menu.expandAllBodies'))
+        .setIcon(expanded ? 'chevrons-down-up' : 'sticky-note')
+        .onClick(() => hooks.onToggleAllBodies?.()))
+    }
     menu.addItem(item => item.setTitle(t('tool.style')).setIcon('palette').onClick(() => hooks.onOpenStyle()))
     menu.addItem(item => item
       .setTitle(t(hooks.locked() ? 'tool.unlock' : 'tool.lock'))
@@ -184,7 +196,24 @@ export function showCanvasMenuAt(
   // 4. Single node menu (cleanly grouped, no buried "More" drawer)
   menu.addItem(item => item.setTitle(t('menu.editTitle')).setIcon('pencil').setDisabled(!editable).onClick(() => hooks.onBeginRename(target.id)))
   if (hooks.nodeBodyEnabled()) {
-    menu.addItem(item => item.setTitle(t('menu.body')).setIcon('file-text').onClick(() => hooks.onOpenBody(target)))
+    if (hooks.onToggleInlineBody) {
+      const expanded = hooks.isInlineExpanded?.(target.id) ?? false
+      menu.addItem(item => item
+        .setTitle(t(expanded ? 'menu.inlineCollapse' : 'menu.inlineExpand'))
+        .setIcon(expanded ? 'chevron-up' : 'sticky-note')
+        .onClick(() => hooks.onToggleInlineBody?.(target)))
+      if (!(hooks.bodyDefaultInline?.())) {
+        menu.addItem(item => item
+          .setTitle(t('menu.body'))
+          .setIcon('file-text')
+          .onClick(() => hooks.onOpenBody(target)))
+      }
+    } else {
+      menu.addItem(item => item
+        .setTitle(t('menu.body'))
+        .setIcon('file-text')
+        .onClick(() => hooks.onOpenBody(target)))
+    }
   }
   menu.addItem(item => item.setTitle(t('menu.addChild')).setIcon('corner-down-right').setDisabled(!editable).onClick(() => hooks.onBeginChild(target.id)))
   menu.addItem(item => item.setTitle(t('menu.addSibling')).setIcon('plus').setDisabled(!editable).onClick(() => hooks.onBeginSibling(target.id)))

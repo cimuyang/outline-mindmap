@@ -68,6 +68,7 @@ export class DocumentBridge {
     private readonly onChange: (change: DocumentChange) => void,
     private readonly history = new FileHistory<TFile>(),
     private readonly canWrite: (file: TFile) => boolean = () => true,
+    private readonly getWindow: () => Window = () => window,
   ) {
     this.revealer = new NoteRevealer(app)
     this.unsubscribeHistory = history.subscribe((file, text) => {
@@ -367,9 +368,10 @@ export class DocumentBridge {
   private schedule(file: TFile): void {
     if (!this.file || file.path !== this.file.path) return
     if (this.timer !== null) return
-    this.timer = window.setTimeout(() => {
+    const win = this.getWindow()
+    this.timer = win.setTimeout(() => {
       this.timer = null
-      this.frame = window.requestAnimationFrame(() => {
+      this.frame = win.requestAnimationFrame(() => {
         this.frame = null
         void this.emit()
       })
@@ -377,8 +379,10 @@ export class DocumentBridge {
   }
 
   private cancelScheduled(): void {
-    if (this.timer !== null) window.clearTimeout(this.timer)
-    if (this.frame !== null) window.cancelAnimationFrame(this.frame)
+    if (this.timer === null && this.frame === null) return
+    const win = this.getWindow()
+    if (this.timer !== null) win.clearTimeout(this.timer)
+    if (this.frame !== null) win.cancelAnimationFrame(this.frame)
     this.timer = null
     this.frame = null
   }

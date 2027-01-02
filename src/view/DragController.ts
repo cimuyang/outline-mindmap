@@ -200,7 +200,7 @@ export class DragController {
     const isTouch = e.pointerType === 'touch'
     if (!isTouch && !this.hooks.enabled()) return
     const el = (e.target as HTMLElement).closest<HTMLElement>('.om-node')
-    if (!el || (e.target as HTMLElement).closest('.om-toggle, .om-body-btn')) return
+    if (!el || (e.target as HTMLElement).closest('.om-toggle, .om-body-btn, .om-inline-card-body, .om-inline-card-action, .om-inline-card-input')) return
     const id = el.dataset['nodeId']
     if (!id) return
     const node = this.hooks.tree()?.byId.get(id)

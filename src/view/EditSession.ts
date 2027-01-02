@@ -27,6 +27,7 @@ export interface EditSessionHooks {
   clearManualCollapsed: (id: string) => void
   parseOptions: () => ParseOptions
   editor: () => InlineEditor | undefined
+  editorBox?: (id: string, box: Box) => Box
   canvas: () => Canvas | undefined
   ensureVisible?: (box: Box) => void
   prepareForEdit?: (box: Box) => void
@@ -140,7 +141,8 @@ export class EditSession {
     this.hooks.draw()
     const box: Box | undefined = this.hooks.boxes().get(s.node.id)
     if (box) {
-      this.hooks.editor()?.place(box)
+      const targetBox = this.hooks.editorBox ? this.hooks.editorBox(s.node.id, box) : box
+      this.hooks.editor()?.place(targetBox)
       if (this.hooks.ensureVisible) this.hooks.ensureVisible(box)
       else this.hooks.canvas()?.ensureVisible(box)
     }
@@ -209,7 +211,9 @@ export class EditSession {
     if (this.hooks.prepareForEdit) this.hooks.prepareForEdit(box)
     else if (this.hooks.ensureVisible) this.hooks.ensureVisible(box)
     else this.hooks.canvas()?.ensureVisible(box)
-    this.hooks.editor()?.start(box, text, node.kind === 'heading' ? node.depth : 0)
+    const targetBox = this.hooks.editorBox ? this.hooks.editorBox(node.id, box) : box
+    const isCardHeader = targetBox.h !== box.h
+    this.hooks.editor()?.start(targetBox, text, node.kind === 'heading' ? node.depth : 0, isCardHeader)
   }
 
   private commit(s: Session, text: string): string | null {

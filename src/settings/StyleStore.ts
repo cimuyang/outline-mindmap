@@ -161,6 +161,46 @@ export function sameStyle(a: MindmapStyle, b: MindmapStyle): boolean {
   )
 }
 
+export interface CompactStyleData {
+  defaults: MindmapStyle
+  perFile: Record<string, Partial<MindmapStyle>>
+}
+
+/** Serialize per-file styles as sparse diffs against defaults to keep data.json tiny. */
+export function compactStyleData(data: StyleData): CompactStyleData {
+  const base = cloneStyle(data.defaults)
+  const perFile = createPathMap<Partial<MindmapStyle>>()
+  for (const [path, style] of Object.entries(data.perFile)) {
+    if (!path || !style) continue
+    const diff: Partial<MindmapStyle> = {}
+    if (style.direction !== base.direction) diff.direction = style.direction
+    if (style.hGap !== base.hGap) diff.hGap = style.hGap
+    if (style.vGap !== base.vGap) diff.vGap = style.vGap
+    if (style.shape !== base.shape) diff.shape = style.shape
+    if (style.branch !== base.branch) diff.branch = style.branch
+    if (style.scheme !== base.scheme) diff.scheme = style.scheme
+    if (style.sizeByHeading !== base.sizeByHeading) diff.sizeByHeading = style.sizeByHeading
+    if (style.fontScale !== base.fontScale) diff.fontScale = style.fontScale
+    if (style.colorByLevel !== base.colorByLevel) diff.colorByLevel = style.colorByLevel
+    if (style.headingSizes.join(',') !== base.headingSizes.join(',')) {
+      diff.headingSizes = [...style.headingSizes]
+    }
+    if ((style.background || '') !== (base.background || '')) {
+      diff.background = style.background || ''
+    }
+    if ((style.edgeColor || '') !== (base.edgeColor || '')) {
+      diff.edgeColor = style.edgeColor || ''
+    }
+    if (normalizedLevels(style.levelColors) !== normalizedLevels(base.levelColors)) {
+      diff.levelColors = style.levelColors?.some(Boolean)
+        ? Array.from({ length: 6 }, (_, i) => hexColor(style.levelColors?.[i]))
+        : []
+    }
+    if (Object.keys(diff).length > 0) perFile[path] = diff
+  }
+  return { defaults: base, perFile }
+}
+
 export class StyleStore {
   private previewing: { path: string | null; style: MindmapStyle } | null = null
   private readonly listeners = new Set<() => void>()
