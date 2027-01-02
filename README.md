@@ -36,8 +36,8 @@ No proprietary syntax. No hidden markers cluttering your files.
 - **Spotlight search & branch focus**  
   Press `Mod + F` (or click the search button) to search headings, list items, and collapsed branches right on the canvas. Use **Focus selected branch** to hoist any subtree with Finder-style breadcrumbs, and press `Esc` to return smoothly.
 
-- **Refined Body Cards**  
-  A crisp monochrome document button lives inside each node—only nodes with body text reserve icon width (preventing unwanted wrapping on mobile), while empty nodes reveal the button gently on desktop hover. Choose **Floating card** or **Docked panel** by default, keep multiple cards side by side, or use the draggable mobile bottom sheet with keyboard avoidance.
+- **Refined & Inline Body Cards (Issue #14)**  
+  A crisp monochrome document button sits inside nodes with body text (reserving width on demand), while empty nodes show a detached hover-only add pill on desktop with zero collision against collapse toggles. Open bodies as an **Inline card**, **Floating card**, or **Docked panel**; expand or collapse all bodies in one click from the fold dropdown, blank-canvas context menu, or command palette. Double-click a card body to edit inline (or its header to rename in place), customize default card width and maximum height, and scroll smoothly inside selected cards with strict scroll containment, hover micro-scrollbars, and dynamic edge fade masks.
 
 - **Instant-apply Appearance Inspector & crisp export**  
   Non-blocking floating inspector (and a compact, draggable bottom sheet on narrow sidebars) with live visual previews for 3 layout directions, 4 node shapes (including frameless **Text**), 3 connector styles, 4 color palettes, level-based and custom colors, spacing presets (**Compact** / **Comfortable** / **Spacious**), and **H1–H6** size presets (**Refined** / **Standard** / **Presentation**). Every tweak applies immediately with one-click **Undo changes** and **Reset defaults**, plus **PNG, SVG, or PDF** export.
@@ -46,7 +46,7 @@ No proprietary syntax. No hidden markers cluttering your files.
   Streamlined 5-action top toolbar that adapts cleanly beside focus breadcrumbs and in-canvas search without overlapping on narrow panes, plus a toggleable corner zoom readout (`- 100% +`). Collapsed branches show descendant count badges (`99+` cap), and dragging near viewport edges auto-pans smoothly.
 
 - **Built for 1,000-node outlines, desktop & mobile**  
-  Powered by offscreen text measurement, DOM node pooling, CSS-masked buttons (zero extra SVG bloat), single-path SVG connectors, and adaptive viewport culling above 400 visible nodes. Refined touch support with single-finger canvas panning anywhere, pinch-to-zoom, long-press lift-to-drag, an adaptive bottom action pill, soft-keyboard avoidance, and configurable default read-only locking (on for mobile by default).
+  Powered by offscreen text measurement, DOM node pooling, CSS-masked buttons (zero extra SVG bloat), single-path SVG connectors, adaptive viewport culling above 400 visible nodes, frame-budgeted progressive card rendering, and per-tree caching—plus a leaner `data.json` with device-local viewport storage and sparse style diffs. Refined touch support with single-finger canvas panning anywhere, pinch-to-zoom, long-press lift-to-drag, an adaptive bottom action pill, soft-keyboard avoidance, and configurable default read-only locking (on for mobile by default).
 
 <details>
 <summary>View interface & feature overview screenshot</summary>
@@ -54,7 +54,7 @@ No proprietary syntax. No hidden markers cluttering your files.
 
 ![Outline Mindmap interface and feature overview](demo1.png)
 
-*Note: The overview image and demo above were captured on an earlier release; features added in v1.3.12–v1.3.16 (including Floating TOC, mobile safe-area & touch polish, and customizable mouse wheel gestures) are described below.*
+*Note: The overview image and demo above were captured on an earlier release; features added in v1.3.12–v1.4.0 (including Inline Body Cards, Floating TOC, mobile safe-area & touch polish, and customizable mouse wheel gestures) are described below.*
 
 </details>
 
@@ -74,7 +74,7 @@ Once the plugin is enabled, get into flow in under a minute:
    Select a node and press `Enter` for a sibling, `Tab` for a child, `F2` (or double-click) to rename, `Shift + Enter` to finish editing, or `Esc` to cancel cleanly. Press `Ctrl/⌘ + F` to jump to any node, and `Ctrl/⌘ + Z` anytime for single-step undo.
 
 4. **Write right inside Body cards**  
-   Enable **Body cards → Enable node body cards** in settings. Click the document icon inside any node (hover or select an empty node to reveal it) to read or edit that section in Markdown. Choose **Keep card open** or **Dock panel** from the card’s **⋯** menu.
+   Enable **Body cards → Enable node body cards** in settings and pick **Inline in node**, **Floating card**, or **Docked panel** as the default opening mode. Click the document icon (or hover an empty node on desktop) to read or edit that section in Markdown—or expand/collapse all bodies from the toolbar fold dropdown, blank-canvas context menu, or command palette. Inside inline cards, double-click the body to edit or the header to rename, and use the hover buttons to pop out or collapse.
 
 5. **Style & export in place**  
    Right-click empty canvas space to create any heading level (`H1–H6`), fit, fold, or open **Appearance & export** (also on the top-left toolbar). Tweak shapes, presets, and colors with instant live updates, or switch to the **Export** tab for PNG, SVG, or PDF.
@@ -111,7 +111,7 @@ Once the plugin is enabled, get into flow in under a minute:
 | **Read & edit side by side** | Click the left ribbon icon or run **Open mindmap in sidebar**. Clicking a node scrolls and highlights its heading in any visible note; moving the editor cursor centers the active branch while preserving your current zoom level. |
 | **Main-workspace canvas** | Run **Open mindmap**. Configure **Main-area map** (**Follow current note**, **Keep current note**, or **One map per note**) independently from **Sidebar map** under **Views & following**. |
 | **Swap note ⇄ map in place** | Choose **Open as mindmap** from the note’s **⋯** menu, file explorer context menu, or tab menu; choose **Open as note** in the map’s **⋯** menu to return (restoring Reading/Editing view). Per-note memory is enabled by default. |
-| **In-canvas Search (`Mod + F`)** | Click the toolbar search icon or press `Mod + F` to filter and highlight matching nodes (automatically expanding collapsed branches) and step cleanly with `Enter` / `Shift + Enter`. |
+| **In-canvas Search (`Mod + F`)** | Click the toolbar search icon or press `Mod + F` to filter and highlight matching nodes (automatically expanding collapsed branches; also searches body text when Body cards are enabled) and step cleanly with `Enter` / `Shift + Enter`. |
 | **Subtree Focus Mode** | Right-click a node → **Focus this branch** (or run **Focus selected branch**) to hoist just that branch. Jump to any ancestor via the top capsule breadcrumbs or press `Esc` to exit. |
 | **Obsidian search integration** | Opening a remembered mindmap note from global Obsidian search expands and highlights matches; body-text matches show an excerpt bar with a **View in note** button. |
 
@@ -144,9 +144,10 @@ Once the plugin is enabled, get into flow in under a minute:
 
 ### Body Cards
 
-- **Enable & open**: Turn on **Body cards → Enable node body cards** in settings. Nodes with body text show a quiet monochrome document button with on-demand spacing; empty nodes reserve no extra width and gently reveal the button on desktop hover (hidden on touch/locked views). Open via the button, the mobile action pill, context menu, or command.
-- **Configurable default mode**: Choose whether cards open as a **Floating card** or **Docked panel** by default under **Body cards → Default opening mode**.
-- **Safe editing & multi-card comparison**: Toggle between Markdown editing and rendered preview. Pause or blur auto-saves cleanly (`Mod + S` saves now, `Esc` flushes and closes) while preserving local drafts on conflict. Use **Keep card open** for side-by-side comparison; **Dock panel** docks on the right on desktop and as a draggable, tap-to-resize, pull-to-close bottom sheet on mobile (opening existing bodies in preview mode without popping up the keyboard).
+- **Enable & open**: Turn on **Body cards → Enable node body cards** in settings. Nodes with body text show a quiet monochrome document button with on-demand spacing; empty nodes reserve no extra width and reveal a detached hover-only add pill on desktop (zero overlap with collapse toggles, hidden on touch/locked views). Open via the button, the mobile action pill, context menu, or command.
+- **Three default modes & custom card size**: Choose **Inline in node**, **Floating card**, or **Docked panel** under **Body cards → Default opening mode**, and set default inline card dimensions under **Inline card size** (**Compact** / **Standard** / **Spacious** presets or exact `px` values, `300 × 220 px` default).
+- **Inline cards & Expand All**: Expand any node inline, or toggle **Expand all bodies / Collapse all bodies** from the toolbar fold dropdown, blank-canvas context menu, or command palette (**Expand or collapse all bodies**). Double-click a card body to edit inline (auto-trims leading blank line in the editor while preserving it on writeback) or double-click its header to rename cleanly inside the header strip. Selected scrollable cards strictly trap wheel scrolling with hover-only `4px` arrowless micro-scrollbars and dynamic top/bottom fade masks. Hover header actions let you pop out to a floating/docked card or collapse.
+- **Safe editing & multi-card comparison**: Both inline and panel editors share an IME-safe debounced autosave engine (`Mod + S` saves now, `Esc` flushes and closes) with conflict detection and local draft recovery; locking switches any active editor back to preview. Use **Keep card open** for side-by-side comparison; **Dock panel** docks on the right on desktop and as a draggable, tap-to-resize, pull-to-close bottom sheet on mobile (opening existing bodies in preview mode without popping up the keyboard).
 
 ### Markdown Parsing & Inline Rendering
 
@@ -175,22 +176,24 @@ Once the plugin is enabled, get into flow in under a minute:
 | **Outline structure** | Show note name as root node | Off by default. Displays the note title as a decorative Level-0 root unifying top-level headings. |
 | **Outline structure** | Show unordered list items as nodes | Off by default. Parses `-`, `*`, and `+` bulleted list items into mindmap nodes. |
 | **Outline structure** | Show ordered list items as nodes | Off by default. Parses `1.`, `1)` numbered list items into mindmap nodes. |
-| **Outline structure** | Default format at level 7+ | Defaults to **Bulleted list** (or **Numbered list**) when both list modes are enabled; stays visible and softly dimmed when inactive. |
+| **Outline structure** | Default format at level 7+ | Defaults to **Bulleted list** (or **Numbered list**) when both list modes are enabled; hidden cleanly until both list modes are on. |
 | **Outline structure** | Blank lines between headings | Off by default. Keeps 3 blank lines between adjacent headings when adding or moving nodes. |
 | **Views & following** | Main-area map | Defaults to **Keep current note**; also supports **Follow current note** and **One map per note**. |
 | **Views & following** | Sidebar map | Defaults to **Follow current note**; switch to **Keep current note** to pin the sidebar view. |
 | **Views & following** | Remember "Open as mindmap" | On by default. Stores per-note view preferences in plugin `data.json` only. |
 | **Body cards** | Enable node body cards | Off by default. Reveals clean document buttons and interactive Markdown body cards on nodes. |
-| **Body cards** | Default opening mode | Always visible (softly dimmed until Body cards are enabled). Defaults to **Floating card** (or **Docked panel**). |
+| **Body cards** | Default opening mode | Shown when Body cards are enabled. Defaults to **Floating card**; also supports **Inline in node** and **Docked panel**. |
+| **Body cards** | Inline card size | Shown when Body cards are enabled. Presets (**Compact** / **Standard** / **Spacious**) and compact `width × maxHeight px` pill (`300 × 220 px` default). |
 | **Floating table of contents** | Enable floating table of contents | On by default. Displays a floating outline rail beside notes; customize style, position, and level slider live from its palette button. |
-| **Floating table of contents** | Minimalist directory mode | Off by default (softly dimmed when disabled). Hides header buttons, progress bar, and slider for a pure heading list. |
+| **Floating table of contents** | Minimalist directory mode | Shown when Floating TOC is enabled. Off by default. Hides header buttons, progress bar, and slider for a pure heading list. |
 | **Interaction & hotkeys** | Click node to jump to note | On by default. Clicking a node scrolls and highlights its heading in any visible note. |
 | **Interaction & hotkeys** | Follow note cursor in mindmap | On by default. Keeps current zoom and centers the active branch as the editor cursor moves or Reading view scrolls. |
-| **Interaction & hotkeys** | Mouse wheel gestures | Customize plain **Wheel**, **Ctrl / ⌘ + Wheel**, and **Shift + Wheel** actions independently (defaults: **Scroll vertically**, **Zoom canvas**, **Scroll horizontally**). |
+| **Interaction & hotkeys** | Mouse wheel gestures | Quick presets plus independent **Wheel**, **Ctrl / ⌘ + Wheel**, and **Shift + Wheel** selectors (defaults: **Scroll vertically**, **Zoom canvas**, **Scroll horizontally**). |
 | **Interaction & hotkeys** | Lock mindmaps by default | Defaults to **Mobile only** (**Off** / **Mobile only** / **Always on**); supports per-note manual override anytime. |
 | **Interaction & hotkeys** | Show canvas zoom indicator | On by default. Displays a subtle `- 100% +` readout in the bottom-left corner on wide panes. |
 | **Interaction & hotkeys** | Graceful animation | On by default. Animates layout changes smoothly (auto-disabled above 250 nodes or reduced motion). |
 | **Interaction & hotkeys** | Customize hotkeys | Opens Obsidian’s Hotkeys filtered to Outline Mindmap commands. |
+| **Interaction & hotkeys** | Reset saved canvas positions | Clears locally saved main-area and sidebar viewport positions across all notes. |
 
 **Diagnostic commands** (via command palette): **Performance report** (measures layout, first render, and repaint timings) · **Follow report** (shows and copies the recent note-following trail for troubleshooting).
 
@@ -200,6 +203,11 @@ Once the plugin is enabled, get into flow in under a minute:
 
 ## Recent Updates
 
+- **1.4.0** — Inline Body Cards (Issue #14), viewport memory fixes, minimalist UI polish & lean storage:
+  - **Inline Body Cards & Expand All (Issue #14)**: Added **Inline in node** as a 3rd default opening mode alongside customizable **Inline card size** (`300 × 220 px` default, Compact/Standard/Spacious presets). Unified full-article card view into **Expand all bodies / Collapse all bodies** in the toolbar fold dropdown, blank-canvas context menu, and command palette—keeping the floating toolbar uncluttered.
+  - **Natural inline editing & scroll containment**: Shared `BodyEditorCore` (IME-safe debounced autosave, draft recovery, conflict detection) now powers both inline and panel editors. Double-click a card body to edit inline (auto-trims leading blank lines while preserving them on writeback) or double-click a card header to rename strictly within the header strip. Selected scrollable cards strictly trap wheel scrolling (no scroll-chaining at top/bottom edges) with `4px` arrowless hover micro-scrollbars and dynamic top/bottom fade masks. Connectors stay laser-straight at true vertical center `y + h / 2`.
+  - **Viewport memory & sidebar opening fixes**: Stored main-area and sidebar viewports independently, prevented hidden/unmeasured panes from shifting initial maps to the bottom-right, added readable top-left/top-right anchoring for narrow sidebars, guarded `restore()` against tiny edge slivers, suppressed silent cursor-follow panning during tab/note switches, soft-clamped comfort panning to tree bounds, and added **Reset saved canvas positions**.
+  - **Cleaner controls, tooltips & lean `data.json`**: Empty nodes now use a detached hover-only add pill with zero toggle overlap; locking switches active editors back to preview; fixed permanently visible inline conflict reload buttons; removed stray Obsidian hover tooltips from inputs, resize grips, color pickers, and sliders; compacted Settings card-size and wheel-preset layouts; added body-text search in `Mod + F`; added frame-budgeted progressive card rendering (4 cards/frame) and per-tree caching; moved device viewports to local storage (100-note LRU, rounded coordinates) and compacted `data.json` with sparse style diffs.
 - **1.3.16** — Unified mobile safe-area & keyboard engine, Floating TOC anti-flicker/anti-misfire, customizable mouse wheel gestures (Issue #13) & visual polish:
   - **Zero overlap across iOS & Android**: Unified `MobileInsetTracker` dynamically measures Obsidian’s floating/native bottom navbar, top headers, landscape safe areas, and exact `visualViewport` overlap against the host container—eliminating bottom bar collisions, Android main-tab double keyboard offsets (overlapping inline edit pills / clipped Body Cards), and desktop narrow split-pane false triggers without double-counting Home Indicator padding;
   - **Full-height mobile Body Card editing & keyboard-synced focus**: Mobile pinned Body Cards drop `min-height: 220px` and fill the full space above the soft keyboard when typing; inline node editing automatically re-centers cleanly above the edit pill after the keyboard opens or resizes the pane;

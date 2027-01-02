@@ -301,7 +301,7 @@ describe('StyleInspector Instant-Apply Mode A, native SVGs & non-empty Export ta
 })
 
 describe('MindmapSettingTab in-place visibility without scroll reset', () => {
-  it('dims inactive sub-settings in-place without hiding rows or emptying containerEl', () => {
+  it('hides inactive sub-settings in-place without emptying containerEl', () => {
     const settings = normalizeSettings(null)
     const reloadMindmaps = vi.fn()
     const refreshFloatingToc = vi.fn()
@@ -327,13 +327,11 @@ describe('MindmapSettingTab in-place visibility without scroll reset', () => {
       )! as FakeElement & { _toggle?: (v?: boolean) => void }
 
     const subRows = findByClass(container, 'om-sub-setting')
-    expect(subRows.length).toBe(3)
-    expect(rowFor(t('settings.deepFormat')).hidden).toBe(false)
-    expect(rowFor(t('settings.deepFormat')).hasClass('is-dimmed')).toBe(true)
-    expect(rowFor(t('settings.bodyDefaultMode')).hidden).toBe(false)
-    expect(rowFor(t('settings.bodyDefaultMode')).hasClass('is-dimmed')).toBe(true)
+    expect(subRows.length).toBe(4)
+    expect(rowFor(t('settings.deepFormat')).hidden).toBe(true)
+    expect(rowFor(t('settings.bodyDefaultMode')).hidden).toBe(true)
+    expect(rowFor(t('settings.cardSize')).hidden).toBe(true)
     expect(rowFor(t('settings.tocMinimal')).hidden).toBe(false)
-    expect(rowFor(t('settings.tocMinimal')).hasClass('is-dimmed')).toBe(false)
 
     const defs = tab.getSettingDefinitions()
     expect(defs.map(g => g.heading)).toEqual([
@@ -347,22 +345,23 @@ describe('MindmapSettingTab in-place visibility without scroll reset', () => {
 
     rowFor(t('settings.tocEnabled'))._toggle?.(false)
     expect(refreshFloatingToc).toHaveBeenCalledTimes(1)
-    expect(rowFor(t('settings.tocMinimal')).hasClass('is-dimmed')).toBe(true)
+    expect(rowFor(t('settings.tocMinimal')).hidden).toBe(true)
     rowFor(t('settings.tocEnabled'))._toggle?.(true)
     expect(refreshFloatingToc).toHaveBeenCalledTimes(2)
-    expect(rowFor(t('settings.tocMinimal')).hasClass('is-dimmed')).toBe(false)
+    expect(rowFor(t('settings.tocMinimal')).hidden).toBe(false)
 
     rowFor(t('settings.tocMinimal'))._toggle?.(true)
     expect(settings.floatingToc.minimalMode).toBe(true)
     expect(refreshFloatingToc).toHaveBeenCalledTimes(3)
 
     rowFor(t('settings.listNodes'))._toggle?.(true)
-    expect(rowFor(t('settings.deepFormat')).hasClass('is-dimmed')).toBe(true)
+    expect(rowFor(t('settings.deepFormat')).hidden).toBe(true)
     rowFor(t('settings.orderedListNodes'))._toggle?.(true)
-    expect(rowFor(t('settings.deepFormat')).hasClass('is-dimmed')).toBe(false)
+    expect(rowFor(t('settings.deepFormat')).hidden).toBe(false)
 
     rowFor(t('settings.nodeBody'))._toggle?.(true)
-    expect(rowFor(t('settings.bodyDefaultMode')).hasClass('is-dimmed')).toBe(false)
+    expect(rowFor(t('settings.bodyDefaultMode')).hidden).toBe(false)
+    expect(rowFor(t('settings.cardSize')).hidden).toBe(false)
 
     rowFor(t('settings.strictLineBreak'))._toggle?.(true)
     expect(reloadMindmaps).toHaveBeenCalledTimes(4)

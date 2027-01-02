@@ -516,7 +516,7 @@ describe('FloatingTocManager lifecycle & Reading Mode CursorFollow', () => {
     vi.advanceTimersByTime(150)
 
     const targetNode = [...tree.byId.values()].find(n => n.text === 'Target')!
-    expect(onFollowNode).toHaveBeenCalledWith(targetNode.id)
+    expect(onFollowNode).toHaveBeenCalledWith(targetNode.id, false)
     owner.unload()
   })
 
